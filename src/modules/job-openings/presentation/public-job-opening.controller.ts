@@ -48,9 +48,22 @@ export class PublicJobOpeningController {
   ) {
     const jobOpening =
       await this.jobOpeningService.getOpenJobOpeningForApply(code);
-    const result = await this.uploadService.upload(file, {
-      companyId: jobOpening.companyId,
-    });
+    const result = await this.uploadService.upload(
+      file,
+      { companyId: jobOpening.companyId },
+      {
+        beforeAnalysis: (text) =>
+          this.selectionProcessService.assertNotAlreadyApplied(
+            jobOpening.id,
+            this.selectionProcessService.extractEmailFromText(text),
+          ),
+        afterAnalysis: (email) =>
+          this.selectionProcessService.assertNotAlreadyApplied(
+            jobOpening.id,
+            email,
+          ),
+      },
+    );
 
     await this.selectionProcessService.attachPublicApplication(
       jobOpening,

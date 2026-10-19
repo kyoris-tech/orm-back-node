@@ -3,6 +3,7 @@ import type { AuthenticatedUser } from '../../../common/types/authenticated-user
 import type { ResumeData } from '../../resumes/domain/resume-data';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -20,6 +21,11 @@ import {
 } from '../../../common/pagination/pagination';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 
+type OwnedProcessArgs = Pick<
+  Prisma.SelectionProcessDefaultArgs,
+  'include' | 'select'
+>;
+
 const jobOpeningSelect = { id: true, title: true, status: true };
 const selectedResumeSelect = { id: true, fullName: true, dataJson: true };
 const summaryInclude = {
@@ -35,6 +41,23 @@ export class SelectionProcessService {
     private readonly auditLogService: AuditLogService,
     private readonly planLimitsService: PlanLimitsService,
   ) {}
+
+  private async findOwnedProcess<A extends OwnedProcessArgs = object>(
+    id: string,
+    companyId: string,
+    args?: A,
+  ): Promise<Prisma.SelectionProcessGetPayload<A>> {
+    const process = await this.prisma.selectionProcess.findFirst({
+      ...args,
+      where: { id, companyId },
+    });
+
+    if (!process) {
+      throw new NotFoundException('Processo seletivo não encontrado');
+    }
+
+    return process as Prisma.SelectionProcessGetPayload<A>;
+  }
 
   async create(dto: CreateSelectionProcessDto, user: AuthenticatedUser) {
     await this.planLimitsService.assertFeatureEnabled(
@@ -118,8 +141,7 @@ export class SelectionProcessService {
   }
 
   async findOne(id: string, user: AuthenticatedUser) {
-    const process = await this.prisma.selectionProcess.findFirst({
-      where: { id, companyId: user.companyId },
+    const process = await this.findOwnedProcess(id, user.companyId, {
       include: {
         candidates: {
           orderBy: { addedAt: 'desc' },
@@ -132,21 +154,11 @@ export class SelectionProcessService {
       },
     });
 
-    if (!process) {
-      throw new NotFoundException('Processo seletivo não encontrado');
-    }
-
     return process;
   }
 
   async cancel(id: string, user: AuthenticatedUser) {
-    const process = await this.prisma.selectionProcess.findFirst({
-      where: { id, companyId: user.companyId },
-    });
-
-    if (!process) {
-      throw new NotFoundException('Processo seletivo não encontrado');
-    }
+    const process = await this.findOwnedProcess(id, user.companyId);
 
     if (process.status !== 'OPEN') {
       throw new BadRequestException(
@@ -178,13 +190,7 @@ export class SelectionProcessService {
   }
 
   async close(id: string, user: AuthenticatedUser) {
-    const process = await this.prisma.selectionProcess.findFirst({
-      where: { id, companyId: user.companyId },
-    });
-
-    if (!process) {
-      throw new NotFoundException('Processo seletivo não encontrado');
-    }
+    const process = await this.findOwnedProcess(id, user.companyId);
 
     if (process.status !== 'OPEN') {
       throw new BadRequestException(
@@ -220,14 +226,9 @@ export class SelectionProcessService {
     dto: ConcludeSelectionProcessDto,
     user: AuthenticatedUser,
   ) {
-    const process = await this.prisma.selectionProcess.findFirst({
-      where: { id, companyId: user.companyId },
+    const process = await this.findOwnedProcess(id, user.companyId, {
       include: { candidates: { select: { resumeId: true } } },
     });
-
-    if (!process) {
-      throw new NotFoundException('Processo seletivo não encontrado');
-    }
 
     if (process.status !== 'OPEN') {
       throw new BadRequestException(
@@ -277,13 +278,7 @@ export class SelectionProcessService {
     dto: LinkJobOpeningDto,
     user: AuthenticatedUser,
   ) {
-    const process = await this.prisma.selectionProcess.findFirst({
-      where: { id, companyId: user.companyId },
-    });
-
-    if (!process) {
-      throw new NotFoundException('Processo seletivo não encontrado');
-    }
+    await this.findOwnedProcess(id, user.companyId);
 
     await this.assertJobOpeningBelongsToCompany(
       dto.jobOpeningId,
@@ -302,16 +297,11 @@ export class SelectionProcessService {
     dto: AddCandidatesDto,
     user: AuthenticatedUser,
   ) {
-    const process = await this.prisma.selectionProcess.findFirst({
-      where: { id, companyId: user.companyId },
+    const process = await this.findOwnedProcess(id, user.companyId, {
       include: {
         jobOpening: { select: { requirements: true, differentials: true } },
       },
     });
-
-    if (!process) {
-      throw new NotFoundException('Processo seletivo não encontrado');
-    }
 
     if (process.status !== 'OPEN') {
       throw new BadRequestException(
@@ -365,6 +355,40 @@ export class SelectionProcessService {
     }
 
     return this.findOne(id, user);
+  }
+
+  /** Primeiro e-mail encontrado no texto bruto (sem IA), usado para barrar candidaturas duplicadas antes do custo de IA. */
+  extractEmailFromText(text: string): string | null {
+    const match = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+    return match ? match[0] : null;
+  }
+
+  async assertNotAlreadyApplied(
+    jobOpeningId: string,
+    email: string | null | undefined,
+  ) {
+    const normalized = email?.trim();
+
+    if (!normalized) {
+      return;
+    }
+
+    const existing = await this.prisma.selectionProcessCandidate.findFirst({
+      where: {
+        selectionProcess: { jobOpeningId },
+        resume: {
+          deletedAt: null,
+          email: { equals: normalized, mode: 'insensitive' },
+        },
+      },
+      select: { id: true },
+    });
+
+    if (existing) {
+      throw new ConflictException(
+        'Já existe uma candidatura com este e-mail para esta vaga.',
+      );
+    }
   }
 
   async attachPublicApplication(

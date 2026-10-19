@@ -719,8 +719,8 @@ Duas inconsistências conhecidas estão na seção 16.
 |---|---|
 | GET | `/` — health check |
 | POST | `/api/v1/auth/login` |
-| GET | `/api/v1/public/job-openings` |
-| GET | `/api/v1/public/job-openings/:code` |
+| GET | `/api/v1/public/job-openings` — só vagas `PUBLIC` |
+| GET | `/api/v1/public/job-openings/:code` — pública ou privada |
 | POST | `/api/v1/public/job-openings/:code/apply` |
 
 ### Currículos
@@ -801,7 +801,7 @@ Duas inconsistências conhecidas estão na seção 16.
 | `companies` | empresa, plano, status, token de API | `application/company.service.ts` |
 | `plans` | CRUD de planos e as asserções de limite | `application/plan-limits.service.ts` |
 | `resumes` | upload, extração, IA, busca com aderência, PDF | `application/upload.service.ts` |
-| `job-openings` | vagas, link público, candidatura | `application/job-opening.service.ts` |
+| `job-openings` | vagas, visibilidade, link público, candidatura | `application/job-opening.service.ts` |
 | `selection-processes` | ciclo de vida, candidatos, matching | `application/selection-process.service.ts` |
 | `audit-logs` | escrita e listagem da trilha | `application/audit-log.service.ts` |
 | `exchange-rate` | cotação USD→BRL com cache e fallback | `application/exchange-rate.service.ts` |
@@ -823,6 +823,20 @@ o processo da vaga e anexa o currículo com o `matchScore` calculado.
 **`job-openings`** — `publicCode` é gerado com retentativa até não colidir
 (`createWithUniquePublicCode`). O controller público é o único sem
 `requireSession`, e é onde o throttler por código atua.
+
+Toda busca de vaga ou processo de uma empresa passa por `findOwnedJobOpening` /
+`findOwnedProcess` (`id` + `companyId`, `NotFoundException` se não achar,
+`include`/`select` opcionais e tipados). Não escreva `findFirst` com
+`companyId` na mão nesses services: o filtro de empresa é a garantia de
+isolamento entre clientes e fica em um lugar só. `UpdateJobOpeningDto` herda
+de `CreateJobOpeningDto`.
+
+`visibility` decide a exposição, não o acesso. `findAllPublicOpen` filtra
+`visibility: 'PUBLIC'` e é o único ponto que esconde uma vaga; `findPublicByCode`
+e `getOpenJobOpeningForApply` tratam pública e privada igual, porque o link de
+uma vaga privada tem de funcionar para quem o recebeu. Trocar a visibilidade gera
+uma entrada de auditoria própria (`CHANGE_VISIBILITY`), separada do `UPDATE` do
+título.
 
 **`users`** — `exportAll` cruza usuários com o log de auditoria para descobrir
 quando e por quem cada um foi bloqueado ou excluído. É o relatório de LGPD.

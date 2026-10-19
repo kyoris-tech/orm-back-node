@@ -5,7 +5,7 @@ import {
   IsOptional,
   IsString,
 } from 'class-validator';
-import { ContractType, WorkModel } from '@prisma/client';
+import { ContractType, JobOpeningVisibility, WorkModel } from '@prisma/client';
 
 export class CreateJobOpeningDto {
   @IsString()
@@ -17,6 +17,10 @@ export class CreateJobOpeningDto {
 
   @IsEnum(ContractType)
   contractType: ContractType;
+
+  @IsOptional()
+  @IsEnum(JobOpeningVisibility)
+  visibility?: JobOpeningVisibility;
 
   @IsOptional()
   @IsString()
