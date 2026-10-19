@@ -28,6 +28,13 @@ const ALLOWED_MIME_TYPES = [
   'application/msword',
 ];
 
+export interface UploadHooks {
+  /** Roda após extrair o texto e antes de chamar a IA; lançar aborta o upload sem custo de IA. */
+  beforeAnalysis?: (extractedText: string) => Promise<void>;
+  /** Roda após a IA e antes de salvar o currículo. */
+  afterAnalysis?: (email: string | null | undefined) => Promise<void>;
+}
+
 @Injectable()
 export class UploadService {
   private readonly logger = new Logger(UploadService.name);
@@ -39,7 +46,11 @@ export class UploadService {
     private readonly planLimitsService: PlanLimitsService,
   ) {}
 
-  async upload(file: Express.Multer.File, actor: UploadActor) {
+  async upload(
+    file: Express.Multer.File,
+    actor: UploadActor,
+    hooks: UploadHooks = {},
+  ) {
     const start = Date.now();
 
     if (!file) {
@@ -59,8 +70,12 @@ export class UploadService {
       file.mimetype,
     );
 
+    await hooks.beforeAnalysis?.(extractedText);
+
     const { data: aiResult, costBrl } =
       await this.openaiService.analyseResume(extractedText);
+
+    await hooks.afterAnalysis?.(aiResult.email);
 
     const processingMs = Date.now() - start;
 

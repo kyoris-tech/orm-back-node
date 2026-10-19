@@ -170,6 +170,11 @@ enum JobOpeningStatus {
   CANCELLED
 }
 
+enum JobOpeningVisibility {
+  PUBLIC
+  PRIVATE
+}
+
 model JobOpening {
   id            String           @id @default(uuid())
   title         String
@@ -180,6 +185,8 @@ model JobOpening {
   differentials String[]
   benefits      String[]
   status        JobOpeningStatus @default(OPEN)
+
+  visibility JobOpeningVisibility @default(PUBLIC)
 
   publicCode String @unique
 

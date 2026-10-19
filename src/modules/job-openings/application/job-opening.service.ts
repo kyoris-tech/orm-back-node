@@ -18,6 +18,11 @@ import {
 } from '../../../common/pagination/pagination';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 
+type OwnedJobOpeningArgs = Pick<
+  Prisma.JobOpeningDefaultArgs,
+  'include' | 'select'
+>;
+
 const PUBLIC_CODE_LENGTH = 10;
 const MAX_PUBLIC_CODE_ATTEMPTS = 5;
 
@@ -39,6 +44,23 @@ export class JobOpeningService {
     private readonly auditLogService: AuditLogService,
     private readonly planLimitsService: PlanLimitsService,
   ) {}
+
+  private async findOwnedJobOpening<A extends OwnedJobOpeningArgs = object>(
+    id: string,
+    companyId: string,
+    args?: A,
+  ): Promise<Prisma.JobOpeningGetPayload<A>> {
+    const jobOpening = await this.prisma.jobOpening.findFirst({
+      ...args,
+      where: { id, companyId },
+    });
+
+    if (!jobOpening) {
+      throw new NotFoundException('Vaga não encontrada');
+    }
+
+    return jobOpening as Prisma.JobOpeningGetPayload<A>;
+  }
 
   async create(dto: CreateJobOpeningDto, user: AuthenticatedUser) {
     await this.planLimitsService.assertFeatureEnabled(
@@ -84,8 +106,7 @@ export class JobOpeningService {
   }
 
   async findOne(id: string, user: AuthenticatedUser) {
-    const jobOpening = await this.prisma.jobOpening.findFirst({
-      where: { id, companyId: user.companyId },
+    const jobOpening = await this.findOwnedJobOpening(id, user.companyId, {
       include: {
         selectionProcesses: {
           orderBy: { createdAt: 'desc' },
@@ -96,16 +117,16 @@ export class JobOpeningService {
       },
     });
 
-    if (!jobOpening) {
-      throw new NotFoundException('Vaga não encontrada');
-    }
-
     return jobOpening;
   }
 
   async findAllPublicOpen() {
     const jobOpenings = await this.prisma.jobOpening.findMany({
-      where: { status: 'OPEN', company: { status: 'ACTIVE' } },
+      where: {
+        status: 'OPEN',
+        visibility: 'PUBLIC',
+        company: { status: 'ACTIVE' },
+      },
       orderBy: { createdAt: 'desc' },
       select: {
         publicCode: true,
@@ -137,6 +158,7 @@ export class JobOpeningService {
         differentials: true,
         benefits: true,
         status: true,
+        visibility: true,
         createdAt: true,
         company: { select: { name: true } },
       },
@@ -152,13 +174,7 @@ export class JobOpeningService {
   }
 
   async update(id: string, dto: UpdateJobOpeningDto, user: AuthenticatedUser) {
-    const jobOpening = await this.prisma.jobOpening.findFirst({
-      where: { id, companyId: user.companyId },
-    });
-
-    if (!jobOpening) {
-      throw new NotFoundException('Vaga não encontrada');
-    }
+    const jobOpening = await this.findOwnedJobOpening(id, user.companyId);
 
     const updated = await this.prisma.jobOpening.update({
       where: { id },
@@ -166,6 +182,7 @@ export class JobOpeningService {
         title: dto.title,
         workModel: dto.workModel,
         contractType: dto.contractType,
+        visibility: dto.visibility ?? jobOpening.visibility,
         salaryRange: dto.salaryRange,
         requirements: dto.requirements ?? [],
         differentials: dto.differentials ?? [],
@@ -183,17 +200,23 @@ export class JobOpeningService {
       performedByName: user.email,
     });
 
+    if (updated.visibility !== jobOpening.visibility) {
+      await this.auditLogService.create({
+        entityType: 'JOB_OPENING',
+        entityId: jobOpening.id,
+        action: 'CHANGE_VISIBILITY',
+        oldValue: jobOpening.visibility,
+        newValue: updated.visibility,
+        performedByUserId: user.userId,
+        performedByName: user.email,
+      });
+    }
+
     return this.findOne(id, user);
   }
 
   async cancel(id: string, user: AuthenticatedUser) {
-    const jobOpening = await this.prisma.jobOpening.findFirst({
-      where: { id, companyId: user.companyId },
-    });
-
-    if (!jobOpening) {
-      throw new NotFoundException('Vaga não encontrada');
-    }
+    const jobOpening = await this.findOwnedJobOpening(id, user.companyId);
 
     if (jobOpening.status !== 'OPEN') {
       throw new BadRequestException('Esta vaga não está mais em aberto');
@@ -283,6 +306,7 @@ export class JobOpeningService {
             title: dto.title,
             workModel: dto.workModel,
             contractType: dto.contractType,
+            visibility: dto.visibility ?? 'PUBLIC',
             salaryRange: dto.salaryRange,
             requirements: dto.requirements ?? [],
             differentials: dto.differentials ?? [],
