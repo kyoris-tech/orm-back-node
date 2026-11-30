@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 const AWESOME_API_URL = 'https://economia.awesomeapi.com.br/json/last/USD-BRL';
 const FETCH_TIMEOUT_MS = 3000;
@@ -29,8 +30,10 @@ export class ExchangeRateService {
   private cachedRate: number | null = null;
   private cachedAt = 0;
 
+  constructor(private readonly config: ConfigService) {}
+
   async getUsdToBrl(): Promise<number> {
-    const pinnedRate = parseRate(process.env.USD_BRL);
+    const pinnedRate = parseRate(this.config.get<number>('USD_BRL'));
 
     if (pinnedRate !== null) {
       return pinnedRate;

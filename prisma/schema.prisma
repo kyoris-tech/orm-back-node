@@ -71,6 +71,9 @@ model Resume {
   costBrl      Float?
   dataJson     Json?
 
+  // Como o currículo chegou: importação pela equipe, link público da vaga ou WhatsApp.
+  source ResumeSource @default(IMPORT)
+
   companyId String
   company   Company @relation(fields: [companyId], references: [id])
 
@@ -115,6 +118,28 @@ model User {
   createdSelectionProcesses SelectionProcess[] @relation("SelectionProcessCreatedBy")
 
   createdJobOpenings JobOpening[] @relation("JobOpeningCreatedBy")
+}
+
+// Progresso dos uploads em lote. Fica no banco para sobreviver a reinícios e valer em qualquer servidor.
+model BulkUploadJob {
+  id         String   @id @default(uuid())
+  ownerId    String
+  companyId  String
+  total      Int
+  processed  Int      @default(0)
+  processing Int
+  errors     Int      @default(0)
+  done       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([createdAt])
+}
+
+enum ResumeSource {
+  IMPORT
+  PUBLIC_LINK
+  WHATSAPP
 }
 
 enum CandidateStage {

@@ -105,7 +105,7 @@ export class ResumesController {
     return this.resumesService.hardDeleteResume(
       id,
       currentUser.userId,
-      currentUser.name,
+      currentUser.email,
     );
   }
 
@@ -131,7 +131,7 @@ export class ResumesController {
       id,
       currentUser.companyId,
       currentUser.userId,
-      currentUser.name,
+      currentUser.email,
     );
   }
 

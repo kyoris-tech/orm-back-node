@@ -1,4 +1,5 @@
 import { ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
@@ -13,9 +14,7 @@ const DEFAULT_CORS_ORIGINS = [
   'http://localhost:3001',
 ];
 
-function resolveCorsOrigins(): string[] {
-  const configured = process.env.CORS_ORIGINS;
-
+function resolveCorsOrigins(configured: string | undefined): string[] {
   if (!configured) {
     return DEFAULT_CORS_ORIGINS;
   }
@@ -52,16 +51,18 @@ async function bootstrap(): Promise<void> {
     }),
   );
 
+  const config = app.get(ConfigService);
+
   app.enableCors({
-    origin: resolveCorsOrigins(),
+    origin: resolveCorsOrigins(config.get<string>('CORS_ORIGINS')),
     credentials: true,
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (config.get<string>('NODE_ENV') !== 'production') {
     setupSwagger(app);
   }
 
-  await app.listen(process.env.PORT ?? DEFAULT_PORT);
+  await app.listen(config.get<number>('PORT') ?? DEFAULT_PORT);
 }
 
 void bootstrap();

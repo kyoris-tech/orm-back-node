@@ -29,9 +29,19 @@ const RESUME_LIST_INCLUDE = {
   },
 } satisfies Prisma.ResumeInclude;
 
-type ResumeWithRelations = Prisma.ResumeGetPayload<{
-  include: typeof RESUME_LIST_INCLUDE;
+/** Só o necessário para calcular a nota: evita carregar empresa e autor de todos os currículos. */
+const SCORING_SELECT = {
+  id: true,
+  fullName: true,
+  email: true,
+  dataJson: true,
+} satisfies Prisma.ResumeSelect;
+
+type ScorableResume = Prisma.ResumeGetPayload<{
+  select: typeof SCORING_SELECT;
 }>;
+
+const SCORING_BATCH_SIZE = 500;
 
 @Injectable()
 export class ResumesService {
@@ -88,28 +98,113 @@ export class ResumesService {
         : {}),
     };
 
-    const resumes = await this.prisma.resume.findMany({
-      where,
+    if (!this.hasScoringFilters(query)) {
+      const [resumes, totalItems] = await this.prisma.$transaction([
+        this.prisma.resume.findMany({
+          where,
+          include: RESUME_LIST_INCLUDE,
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take: pageSize,
+        }),
+        this.prisma.resume.count({ where }),
+      ]);
+
+      return buildPaginatedResult(
+        resumes.map((resume) => ({
+          ...resume,
+          compatibility: FULL_MATCH_SCORE,
+        })),
+        totalItems,
+        page,
+        pageSize,
+      );
+    }
+
+    const ranking = await this.rankByCompatibility(where, query);
+    const pageIds = ranking
+      .slice(skip, skip + pageSize)
+      .map((entry) => entry.id);
+
+    const pageResumes = await this.prisma.resume.findMany({
+      where: { id: { in: pageIds } },
       include: RESUME_LIST_INCLUDE,
-      orderBy: {
-        createdAt: 'desc',
-      },
+    });
+    const resumesById = new Map(
+      pageResumes.map((resume) => [resume.id, resume]),
+    );
+    const scoreById = new Map(ranking.map((entry) => [entry.id, entry.score]));
+
+    const paginatedData = pageIds.flatMap((id) => {
+      const resume = resumesById.get(id);
+
+      return resume
+        ? [{ ...resume, compatibility: scoreById.get(id) ?? 0 }]
+        : [];
     });
 
-    const rankedResumes = resumes
-      .map((resume) => ({
-        ...resume,
-        compatibility: this.calculateMatchScore(resume, query),
-      }))
-      .sort((first, second) => second.compatibility - first.compatibility);
+    return buildPaginatedResult(paginatedData, ranking.length, page, pageSize);
+  }
 
-    const paginatedData = rankedResumes.slice(skip, skip + pageSize);
+  /**
+   * Calcula a nota de todos os currículos filtrados em lotes, guardando só
+   * id, nota e data. A memória fica proporcional ao número de currículos
+   * (três campos cada), não ao tamanho de cada currículo.
+   */
+  private async rankByCompatibility(
+    where: Prisma.ResumeWhereInput,
+    filters: SearchResumeDto,
+  ): Promise<{ id: string; score: number; createdAt: number }[]> {
+    const ranking: { id: string; score: number; createdAt: number }[] = [];
+    let cursor: string | undefined;
 
-    return buildPaginatedResult(
-      paginatedData,
-      rankedResumes.length,
-      page,
-      pageSize,
+    for (;;) {
+      const batch = await this.prisma.resume.findMany({
+        where,
+        select: { ...SCORING_SELECT, createdAt: true },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        take: SCORING_BATCH_SIZE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+
+      for (const resume of batch) {
+        ranking.push({
+          id: resume.id,
+          score: this.calculateMatchScore(resume, filters),
+          createdAt: resume.createdAt.getTime(),
+        });
+      }
+
+      if (batch.length < SCORING_BATCH_SIZE) {
+        break;
+      }
+
+      cursor = batch[batch.length - 1].id;
+    }
+
+    return ranking.sort(
+      (first, second) =>
+        second.score - first.score || second.createdAt - first.createdAt,
+    );
+  }
+
+  /** Sem nenhum filtro de texto, CNH ou salário todos têm a mesma nota: dá para paginar direto no banco. */
+  private hasScoringFilters(filters: SearchResumeDto): boolean {
+    const textFilters = [
+      filters.query,
+      filters.skills,
+      filters.title,
+      filters.city,
+      filters.degree,
+      filters.languages,
+      filters.neighborhood,
+      filters.availability,
+      filters.cnh,
+    ];
+
+    return (
+      textFilters.some((value) => this.parseFilterTerms(value).length > 0) ||
+      Boolean(filters.salaryMax && Number.isFinite(Number(filters.salaryMax)))
     );
   }
 
@@ -252,7 +347,7 @@ export class ResumesService {
   }
 
   private buildSearchableFields(
-    resume: ResumeWithRelations,
+    resume: ScorableResume,
   ): ResumeSearchableFields {
     const data = (resume.dataJson ?? {}) as ResumeData;
     const experience: ResumeExperience[] = data.experience ?? [];
@@ -260,9 +355,10 @@ export class ResumesService {
     return {
       query: `${resume.fullName ?? ''} ${resume.email ?? ''} ${JSON.stringify(data)}`,
       skills: (data.skills ?? []).join(' '),
-      title: [data.role ?? '', ...experience.map((item) => item.role ?? '')].join(
-        ' ',
-      ),
+      title: [
+        data.role ?? '',
+        ...experience.map((item) => item.role ?? ''),
+      ].join(' '),
       city: `${data.location?.city ?? ''} ${data.location?.state ?? ''}`,
       degree: JSON.stringify(data.education ?? []),
       languages: JSON.stringify(data.language ?? []),
@@ -276,11 +372,13 @@ export class ResumesService {
     const wanted = requested.toUpperCase().replace(/[^A-E]/g, '');
     const owned = new Set((data.driverLicense ?? []).join('').toUpperCase());
 
-    return wanted.length > 0 && [...wanted].every((letter) => owned.has(letter));
+    return (
+      wanted.length > 0 && [...wanted].every((letter) => owned.has(letter))
+    );
   }
 
   private calculateMatchScore(
-    resume: ResumeWithRelations,
+    resume: ScorableResume,
     filters: SearchResumeDto,
   ): number {
     const data = (resume.dataJson ?? {}) as ResumeData;

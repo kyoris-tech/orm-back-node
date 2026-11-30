@@ -10,13 +10,15 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
+import {
+  PUBLIC_APPLY_RATE_LIMIT,
+  PUBLIC_APPLY_RATE_TTL_MS,
+} from '../../../common/rate-limits';
 import { JobOpeningService } from '../application/job-opening.service';
 import { UploadService } from '../../resumes/application/upload.service';
 import { SelectionProcessService } from '../../selection-processes/application/selection-process.service';
 import { PublicApplyThrottlerGuard } from '../infrastructure/guards/public-apply-throttler.guard';
 
-const APPLY_RATE_LIMIT = 30;
-const APPLY_RATE_TTL_MS = 30 * 60 * 1000;
 const MAX_UPLOAD_SIZE_BYTES = 25 * 1024 * 1024;
 const ACCESS_CODE_HEADER = 'x-access-code';
 
@@ -43,7 +45,12 @@ export class PublicJobOpeningController {
 
   @Post(':code/apply')
   @UseGuards(PublicApplyThrottlerGuard)
-  @Throttle({ default: { limit: APPLY_RATE_LIMIT, ttl: APPLY_RATE_TTL_MS } })
+  @Throttle({
+    default: {
+      limit: PUBLIC_APPLY_RATE_LIMIT,
+      ttl: PUBLIC_APPLY_RATE_TTL_MS,
+    },
+  })
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_SIZE_BYTES } }),
   )
@@ -58,7 +65,7 @@ export class PublicJobOpeningController {
     );
     const result = await this.uploadService.upload(
       file,
-      { companyId: jobOpening.companyId },
+      { companyId: jobOpening.companyId, source: 'PUBLIC_LINK' },
       {
         beforeAnalysis: (text) =>
           this.selectionProcessService.assertNotAlreadyApplied(
