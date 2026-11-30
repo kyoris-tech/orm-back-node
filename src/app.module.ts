@@ -1,5 +1,8 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { validateEnv } from './config/env.validation';
+import { DEFAULT_RATE_LIMIT, DEFAULT_RATE_TTL_MS } from './common/rate-limits';
 import { PrismaModule } from './infrastructure/prisma/prisma.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { CompanyModule } from './modules/companies/company.module';
@@ -9,16 +12,16 @@ import { ResumesModule } from './modules/resumes/resumes.module';
 import { SelectionProcessModule } from './modules/selection-processes/selection-process.module';
 import { JobOpeningModule } from './modules/job-openings/job-opening.module';
 import { HealthModule } from './modules/health/health.module';
-
-const THROTTLER_TTL_MS = 60_000;
-const THROTTLER_LIMIT = 5;
+import { ReportsModule } from './modules/reports/reports.module';
+import { CandidatesModule } from './modules/candidates/candidates.module';
 
 @Module({
   imports: [
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     ThrottlerModule.forRoot([
       {
-        ttl: THROTTLER_TTL_MS,
-        limit: THROTTLER_LIMIT,
+        ttl: DEFAULT_RATE_TTL_MS,
+        limit: DEFAULT_RATE_LIMIT,
       },
     ]),
     PrismaModule,
@@ -30,6 +33,8 @@ const THROTTLER_LIMIT = 5;
     ResumesModule,
     SelectionProcessModule,
     JobOpeningModule,
+    ReportsModule,
+    CandidatesModule,
   ],
 })
 export class AppModule {}

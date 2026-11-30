@@ -1,10 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { ExchangeRateService } from '../../../exchange-rate/application/exchange-rate.service';
 import type { ResumeData } from '../../domain/resume-data';
 import type { ResumeAnalysis } from '../../domain/resume-analysis';
 
-const RESUME_MODEL = process.env.OPENAI_RESUME_MODEL ?? 'gpt-4.1-mini';
+const DEFAULT_RESUME_MODEL = 'gpt-4.1-mini';
 
 const DEFAULT_COST_INPUT_PER_MILLION = 0.4;
 const DEFAULT_COST_OUTPUT_PER_MILLION = 1.6;
@@ -22,7 +23,10 @@ REGRAS
 CAMPOS
 - fullName: nome da pessoa candidata, como escrito.
 - email / phones: contatos. phones é array, um por item, com o formato original.
-- location: cidade, estado (sigla quando houver) e CEP.
+- location: cidade, bairro, estado (sigla quando houver) e CEP.
+- driverLicense: array com as categorias da CNH ("A", "B", "AB", "C", "D", "E"), uma por item. Vazio se não houver.
+- availability: disponibilidade declarada (horário, turno, "imediata", viagens), como escrito.
+- salaryExpectation: pretensão salarial mensal em reais, só o número (ex.: 3500). 0 se não informada.
 - role: cargo ATUAL ou o mais recente. Se não houver experiência, use o objetivo profissional declarado.
 - summary: resumo/objetivo em texto corrido, se existir.
 - qualifications: qualificações em texto corrido quando não houver divisão clara em tópicos.
@@ -41,15 +45,7 @@ CAMPOS
   Este número precisa refletir a leitura real — não repita um valor fixo.
 
 FORMATO (retorne exatamente estas chaves)
-{"fullName":"","email":"","phones":[],"location":{"city":"","state":"","cep":""},"summary":"","qualifications":"","skills":[],"education":[],"courses":[],"experience":[],"language":[],"role":"","confidence":0}`;
-
-function readPositiveNumber(
-  value: string | undefined,
-  fallback: number,
-): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
+{"fullName":"","email":"","phones":[],"location":{"city":"","neighborhood":"","state":"","cep":""},"driverLicense":[],"availability":"","salaryExpectation":0,"summary":"","qualifications":"","skills":[],"education":[],"courses":[],"experience":[],"language":[],"role":"","confidence":0}`;
 
 @Injectable()
 export class OpenaiService {
@@ -57,25 +53,28 @@ export class OpenaiService {
 
   private readonly logger = new Logger(OpenaiService.name);
 
+  private readonly resumeModel: string;
   private readonly costInputPerToken: number;
   private readonly costOutputPerToken: number;
 
-  constructor(private readonly exchangeRateService: ExchangeRateService) {
+  constructor(
+    private readonly exchangeRateService: ExchangeRateService,
+    config: ConfigService,
+  ) {
     this.client = new OpenAI({
-      apiKey: process.env.OPENAI_API_KEY,
+      apiKey: config.getOrThrow<string>('OPENAI_API_KEY'),
     });
 
+    this.resumeModel =
+      config.get<string>('OPENAI_RESUME_MODEL') ?? DEFAULT_RESUME_MODEL;
+
     this.costInputPerToken =
-      readPositiveNumber(
-        process.env.COST_INPUT,
-        DEFAULT_COST_INPUT_PER_MILLION,
-      ) / 1_000_000;
+      (config.get<number>('COST_INPUT') ?? DEFAULT_COST_INPUT_PER_MILLION) /
+      1_000_000;
 
     this.costOutputPerToken =
-      readPositiveNumber(
-        process.env.COST_OUTPUT,
-        DEFAULT_COST_OUTPUT_PER_MILLION,
-      ) / 1_000_000;
+      (config.get<number>('COST_OUTPUT') ?? DEFAULT_COST_OUTPUT_PER_MILLION) /
+      1_000_000;
   }
 
   async analyseResume(text: string): Promise<ResumeAnalysis> {
@@ -83,7 +82,7 @@ export class OpenaiService {
 
     try {
       const completion = await this.client.chat.completions.create({
-        model: RESUME_MODEL,
+        model: this.resumeModel,
         response_format: {
           type: 'json_object',
         },

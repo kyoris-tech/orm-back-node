@@ -342,7 +342,7 @@ Padrões de nome que valem sempre:
 
 ```
 1. proxy do Next (BFF)        repassa com Authorization: Bearer
-2. ThrottlerModule            rate limit global
+2. ThrottlerGuard (só login e candidatura pública)  rate limit
 3. JwtAuthGuard               valida o token, popula request.user
 4. RolesGuard                 confere @Roles('admin')
 5. ValidationPipe             valida e transforma ListUsersDto
@@ -473,11 +473,15 @@ Ao escrever uma consulta nova, **o filtro por empresa é responsabilidade sua**.
 
 ### Rate limit
 
+O limite rígido vale **só** onde há um `ThrottlerGuard`: login e candidatura
+pública. O resto da API não é limitado por requisição. Os valores ficam em
+`src/common/rate-limits.ts`.
+
 | Guard | Regra |
 |---|---|
-| Global (`ThrottlerModule`) | 5 requisições / 60s |
-| `LoginThrottlerGuard` | agrupa por e-mail (cai para IP se não houver e-mail) |
+| `LoginThrottlerGuard` | 5 tentativas / 60s, agrupa por e-mail (cai para IP se não houver e-mail) |
 | `PublicApplyThrottlerGuard` | agrupa por código da vaga; 30 candidaturas / 30min |
+| Código de acesso de vaga privada | 20 códigos errados / 15min por vaga (em memória, no `JobOpeningService`) |
 
 Agrupar o login por e-mail evita que uma rede inteira atrás do mesmo IP seja
 bloqueada por causa de uma pessoa errando a senha.
@@ -496,11 +500,17 @@ PostgreSQL via Prisma. Schema em `prisma/schema.prisma`.
 | `Company` | empresa cliente; tem `apiKey` única e um `Plan` |
 | `User` | pessoa; pertence a uma `Company` e tem um `Role` |
 | `Role` | `admin`, `mod`, `recruiter` |
-| `Resume` | currículo importado; `dataJson` guarda a extração da IA |
+| `Candidate` | a pessoa (por empresa e e-mail em minúsculas). Um candidato tem vários currículos; guarda o consentimento LGPD e o hash do token de exclusão |
+| `Resume` | currículo (uma versão de um candidato, via `candidateId`); `dataJson` guarda a extração da IA |
 | `JobOpening` | vaga; tem `publicCode` único para o link público |
 | `SelectionProcess` | processo seletivo; pode estar ligado a uma vaga |
-| `SelectionProcessCandidate` | tabela de ligação processo ↔ currículo, com `matchScore` |
-| `AuditLog` | trilha de auditoria |
+| `SelectionProcessCandidate` | ligação processo ↔ currículo, com `matchScore`, etapa, anotações, etiquetas e entrevista |
+| `SelectionProcessCandidateEvent` | linha do tempo: `ADDED` e `STAGE_CHANGED`, com data e quem fez |
+| `AuditLog` | trilha de auditoria (`performedByUserId` é nulo quando quem agiu não é usuário, como o candidato pedindo exclusão) |
+
+**Candidato, consentimento e exclusão (LGPD).** O upload acha ou cria o `Candidate` pelo e-mail; sem e-mail, cada currículo vira um candidato. A candidatura pública exige `consent=true` e grava `consentGivenAt`, `consentVersion` (`CONSENT_VERSION`, mude junto com o texto do front) e devolve **uma única vez** o token de exclusão; só o hash SHA-256 fica no banco. `POST /public/candidates/erase` com o token anonimiza currículos, anotações, etiquetas e contato, mantém o registro do processo (para não distorcer os números) e grava `ERASE_DATA` na auditoria sem dado pessoal. O hard delete de currículo (admin) ainda grava o registro inteiro em `AuditLog.oldValue`: isso preserva dado pessoal no log e merece revisão.
+
+**Pós-contratação.** `SelectionProcess.stayed30Days/60/90` (nulo = não informado), editáveis só em processo concluído com contratado (`PATCH /selection-processes/:id/hire-outcome`). O relatório conta apenas as respondidas.
 
 ### Enums
 
@@ -642,7 +652,7 @@ incompreensível.
 ### Custo
 
 ```ts
-const RESUME_MODEL = process.env.OPENAI_RESUME_MODEL ?? 'gpt-4.1-mini';
+const DEFAULT_RESUME_MODEL = 'gpt-4.1-mini'; // sobrescrito por OPENAI_RESUME_MODEL (ConfigService)
 const DEFAULT_COST_INPUT_PER_MILLION = 0.4;
 const DEFAULT_COST_OUTPUT_PER_MILLION = 1.6;
 ```
@@ -916,43 +926,36 @@ completas em selects e métricas. Reduzir esse teto trunca a interface dele.
 sobrescrevem os defaults. Verifique o Railway antes de concluir que o código está
 errado.
 
-**Progresso do bulk é memória local.** Não sobrevive a restart nem funciona com
-mais de uma instância.
+**Progresso do bulk fica no banco** (`BulkUploadJob`), então qualquer instância
+responde ao status. Os arquivos, porém, são processados pela instância que
+recebeu o upload: se ela reiniciar no meio, o lote para de andar e, após 15 min
+sem atualização, o status o marca como concluído e conta o que faltava como erro.
+
+**A cota mensal vira à meia-noite de Brasília**, não de UTC (`startOfCurrentMonth`).
+
+**Variáveis de ambiente são validadas no boot** (`src/config/env.validation.ts`).
+Faltou `DATABASE_URL`, `JWT_SECRET` (mín. 32 caracteres) ou `OPENAI_API_KEY`, ou
+um número está fora da faixa: a aplicação não sobe e lista o que está errado.
+
+**Busca com filtros calcula a nota em lotes.** Sem filtro, pagina direto no banco.
+Com filtro de texto, CNH ou salário, percorre os currículos em lotes de 500 guardando
+só id, nota e data. O custo de CPU ainda cresce com o tamanho da base; nota calculada
+no próprio banco exigiria índice de texto (pg_trgm / full-text).
 
 **Ordem das rotas.** Caminho específico antes de caminho com parâmetro.
 
 **`npm run lint` reescreve arquivos.** Roda com `--fix`. É o esperado — é assim
 que o Prettier é aplicado.
 
-### Pendências abertas
+### Pendências resolvidas
 
-Três coisas identificadas e **deliberadamente não corrigidas**, porque mudariam
-comportamento ou dados:
-
-**1. `POST /api/v1/resumes` está quebrado.** `CreateResumeDto` não tem nenhum
-decorator do class-validator, então o `ValidationPipe` rejeita todas as
-propriedades e a rota sempre responde 400. O front não usa esse endpoint, por
-isso passou despercebido. Decida se ele deve ganhar validação ou ser removido.
-
-**2. `performedByName` é inconsistente na auditoria.** Soft delete e download de
-currículo gravam o **e-mail** de quem fez; hard delete e restore gravam o
-**nome**. Mesma coluna, e o front exibe ela direto. Corrigir muda o que é gravado
-daqui pra frente e não reescreve o histórico.
-
-**3. `npm run start:prod` aponta para o caminho errado.** O script roda
-`node dist/main`, mas o build gera `dist/src/main.js` — o `tsconfig.json` não tem
-`include`, então `prisma/` e `generated/` entram na compilação e empurram o
-`rootDir` para a raiz do projeto. Não foi alterado porque, se o deploy já
-convive com esse layout, mudá-lo quebraria a produção. Confirme como o Railway
-inicia a aplicação antes de mexer.
-
-### Melhoria sugerida, não aplicada
-
-Não há `@nestjs/config`: as variáveis de ambiente são lidas com `process.env`
-espalhado por alguns arquivos (`openai.service`, `exchange-rate.service`,
-`main.ts`), sem validação de schema no boot — exceto `JWT_SECRET`, `DATABASE_URL`
-e `API_KEY`, que falham cedo. Centralizar num `ConfigModule` tipado tornaria o
-boot mais previsível.
+- **`POST /api/v1/resumes`**: `CreateResumeDto` ganhou validação (`fileName` obrigatório;
+  e-mail, números e `dataJson` opcionais e tipados). Antes respondia sempre 400.
+- **`performedByName`**: passou a gravar sempre o **e-mail**, como já faziam o soft delete
+  e o download. Hard delete e restore antigos continuam com o nome no histórico, que não foi reescrito.
+- **`npm run start:prod`**: agora roda `node dist/src/main`, o caminho que o build realmente gera.
+  O layout do build não foi alterado; se o deploy usa um comando de start próprio, nada muda para ele.
+- **Variáveis de ambiente**: `@nestjs/config` com validação no boot (ver acima).
 
 ---
 

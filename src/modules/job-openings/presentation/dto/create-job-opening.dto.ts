@@ -4,6 +4,8 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  MaxLength,
+  MinLength,
 } from 'class-validator';
 import { ContractType, JobOpeningVisibility, WorkModel } from '@prisma/client';
 
@@ -21,6 +23,12 @@ export class CreateJobOpeningDto {
   @IsOptional()
   @IsEnum(JobOpeningVisibility)
   visibility?: JobOpeningVisibility;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(4)
+  @MaxLength(64)
+  accessCode?: string | null;
 
   @IsOptional()
   @IsString()
