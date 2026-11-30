@@ -129,6 +129,34 @@ describe('buildRecruitmentReport', () => {
   });
 });
 
+describe('permanência pós-contratação', () => {
+  const hired = (overrides: Partial<ReportProcess>) =>
+    process({
+      status: 'CONCLUDED',
+      selectedResumeId: 'r',
+      concludedAt: new Date(START.getTime() + DAY),
+      ...overrides,
+    });
+
+  it('conta só contratações respondidas e ignora processos sem contratação', () => {
+    const report = buildRecruitmentReport(
+      [
+        hired({ stayed30Days: true, stayed60Days: true, stayed90Days: false }),
+        hired({ stayed30Days: false, stayed60Days: null }),
+        hired({}),
+        process({ status: 'CLOSED', stayed30Days: true }),
+      ],
+      [],
+    );
+
+    expect(report.totals.retention).toEqual([
+      { days: 30, answered: 2, stayed: 1 },
+      { days: 60, answered: 1, stayed: 1 },
+      { days: 90, answered: 1, stayed: 0 },
+    ]);
+  });
+});
+
 describe('countSources', () => {
   it('conta a origem dos candidatos em ordem decrescente', () => {
     const rows = countSources([

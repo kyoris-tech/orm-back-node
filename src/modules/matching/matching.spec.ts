@@ -13,7 +13,11 @@ describe('matching', () => {
     it('casa "empilhadeira" com "operador de empilhadeira" nos dois sentidos', () => {
       expect(matches('empilhadeira', 'Operador de Empilhadeira')).toBe(true);
       expect(
-        matches('operador de empilhadeira', 'experiência com empilhadeira', true),
+        matches(
+          'operador de empilhadeira',
+          'experiência com empilhadeira',
+          true,
+        ),
       ).toBe(true);
     });
 

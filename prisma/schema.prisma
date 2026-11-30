@@ -59,6 +59,7 @@ model Company {
   resumes            Resume[]
   selectionProcesses SelectionProcess[]
   jobOpenings        JobOpening[]
+  candidates         Candidate[]
 }
 
 model Resume {
@@ -73,6 +74,9 @@ model Resume {
 
   // Como o currículo chegou: importação pela equipe, link público da vaga ou WhatsApp.
   source ResumeSource @default(IMPORT)
+
+  candidateId String?
+  candidate   Candidate? @relation(fields: [candidateId], references: [id])
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id])
@@ -118,6 +122,63 @@ model User {
   createdSelectionProcesses SelectionProcess[] @relation("SelectionProcessCreatedBy")
 
   createdJobOpenings JobOpening[] @relation("JobOpeningCreatedBy")
+}
+
+// A pessoa. Um candidato pode ter vários currículos (versões) e participar de várias vagas.
+model Candidate {
+  id        String  @id @default(uuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  fullName String?
+  // Sempre em minúsculas. Nulo quando o currículo não trouxe e-mail.
+  email    String?
+  phone    String?
+
+  // Consentimento LGPD dado na candidatura pública.
+  consentGivenAt    DateTime?
+  consentVersion    String?
+  consentSource     String?
+  // SHA-256 do token que o candidato recebe para pedir a exclusão dos próprios dados.
+  deletionTokenHash String?
+
+  // Preenchido quando os dados pessoais foram apagados a pedido do candidato.
+  anonymizedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  resumes Resume[]
+
+  @@unique([companyId, email])
+  @@index([deletionTokenHash])
+}
+
+enum CandidateEventType {
+  ADDED
+  STAGE_CHANGED
+}
+
+// Linha do tempo de cada candidato em cada processo: entrada e cada mudança de etapa, com data.
+model SelectionProcessCandidateEvent {
+  id String @id @default(uuid())
+
+  entryId String
+  entry   SelectionProcessCandidate @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  selectionProcessId String
+
+  type      CandidateEventType
+  fromStage CandidateStage?
+  toStage   CandidateStage?
+
+  performedByUserId String?
+  performedByName   String?
+
+  createdAt DateTime @default(now())
+
+  @@index([entryId, createdAt])
+  @@index([selectionProcessId])
 }
 
 // Progresso dos uploads em lote. Fica no banco para sobreviver a reinícios e valer em qualquer servidor.
@@ -174,6 +235,12 @@ model SelectionProcess {
 
   selectedResumeId String?
   selectedResume   Resume? @relation("SelectionProcessSelectedCandidate", fields: [selectedResumeId], references: [id])
+
+  // Pós-contratação: o contratado ficou 30, 60 e 90 dias? Nulo = ainda não informado.
+  stayed30Days         Boolean?
+  stayed60Days         Boolean?
+  stayed90Days         Boolean?
+  hireOutcomeUpdatedAt DateTime?
 
   // Etapas ativas do quadro. SCREENING, HIRED e REJECTED são sempre mantidas.
   stages CandidateStage[] @default([SCREENING, INTERVIEW, TEST, OFFER, HIRED, REJECTED])
@@ -265,6 +332,8 @@ model SelectionProcessCandidate {
   interviewLocation        String?
   interviewReminderMinutes Int?
 
+  events SelectionProcessCandidateEvent[]
+
   addedAt DateTime @default(now())
 
   @@unique([selectionProcessId, resumeId])
@@ -281,8 +350,9 @@ model AuditLog {
   oldValue String?
   newValue String?
 
-  performedByUserId String
-  performedBy       User   @relation("PerformedBy", fields: [performedByUserId], references: [id])
+  // Nulo quando quem agiu não é um usuário (ex.: o próprio candidato pedindo a exclusão).
+  performedByUserId String?
+  performedBy       User?   @relation("PerformedBy", fields: [performedByUserId], references: [id])
 
   performedByName String
 

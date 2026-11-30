@@ -13,6 +13,7 @@ import { SelectionProcessModule } from './modules/selection-processes/selection-
 import { JobOpeningModule } from './modules/job-openings/job-opening.module';
 import { HealthModule } from './modules/health/health.module';
 import { ReportsModule } from './modules/reports/reports.module';
+import { CandidatesModule } from './modules/candidates/candidates.module';
 
 @Module({
   imports: [
@@ -33,6 +34,7 @@ import { ReportsModule } from './modules/reports/reports.module';
     SelectionProcessModule,
     JobOpeningModule,
     ReportsModule,
+    CandidatesModule,
   ],
 })
 export class AppModule {}

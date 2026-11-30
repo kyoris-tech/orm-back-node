@@ -16,6 +16,9 @@ const PROCESS_SELECT = {
   createdAt: true,
   concludedAt: true,
   selectedResumeId: true,
+  stayed30Days: true,
+  stayed60Days: true,
+  stayed90Days: true,
   createdBy: { select: { id: true, name: true } },
   jobOpening: { select: { id: true, title: true } },
   candidates: {
@@ -73,6 +76,7 @@ export class ReportsService {
       totals: {
         hires: report.totals.hires,
         avgTimeToHireDays: report.totals.avgTimeToHireDays,
+        retention: report.totals.retention,
       },
     };
   }

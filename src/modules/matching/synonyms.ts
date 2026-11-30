@@ -31,7 +31,12 @@ export const SYNONYM_GROUPS: readonly (readonly string[])[] = [
   ['QA', 'Quality Assurance', 'Analista de Qualidade de Software', 'Testador'],
   ['UX Design', 'UX', 'User Experience', 'Experiência do Usuário'],
   // Logística e operação
-  ['Operador de Empilhadeira', 'Empilhadeira', 'Empilhadeirista', 'Operador de Empilhadeiras'],
+  [
+    'Operador de Empilhadeira',
+    'Empilhadeira',
+    'Empilhadeirista',
+    'Operador de Empilhadeiras',
+  ],
   ['Auxiliar de Logística', 'Auxiliar Logístico', 'Ajudante de Logística'],
   ['Auxiliar de Almoxarifado', 'Almoxarife', 'Almoxarifado'],
   ['Conferente', 'Conferente de Carga', 'Conferente de Estoque'],
@@ -43,9 +48,25 @@ export const SYNONYM_GROUPS: readonly (readonly string[])[] = [
   ['Eletricista', 'Eletricista Industrial', 'Eletricista de Manutenção'],
   ['Mecânico de Manutenção', 'Manutenção Mecânica', 'Mecânico Industrial'],
   // Administrativo, vendas e atendimento
-  ['Auxiliar Administrativo', 'Assistente Administrativo', 'Aux. Administrativo', 'Auxiliar de Escritório'],
-  ['Atendimento ao Cliente', 'Atendente', 'SAC', 'Customer Service', 'Customer Success'],
-  ['Vendedor', 'Consultor de Vendas', 'Representante de Vendas', 'Executivo de Vendas'],
+  [
+    'Auxiliar Administrativo',
+    'Assistente Administrativo',
+    'Aux. Administrativo',
+    'Auxiliar de Escritório',
+  ],
+  [
+    'Atendimento ao Cliente',
+    'Atendente',
+    'SAC',
+    'Customer Service',
+    'Customer Success',
+  ],
+  [
+    'Vendedor',
+    'Consultor de Vendas',
+    'Representante de Vendas',
+    'Executivo de Vendas',
+  ],
   ['Recursos Humanos', 'RH'],
   ['Departamento Pessoal', 'DP', 'Folha de Pagamento'],
   ['Contabilidade', 'Contábil', 'Analista Contábil'],

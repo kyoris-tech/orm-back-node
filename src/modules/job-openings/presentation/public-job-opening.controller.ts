@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  Body,
   Controller,
   Get,
   Headers,
@@ -15,6 +17,7 @@ import {
   PUBLIC_APPLY_RATE_TTL_MS,
 } from '../../../common/rate-limits';
 import { JobOpeningService } from '../application/job-opening.service';
+import { CandidatesService } from '../../candidates/application/candidates.service';
 import { UploadService } from '../../resumes/application/upload.service';
 import { SelectionProcessService } from '../../selection-processes/application/selection-process.service';
 import { PublicApplyThrottlerGuard } from '../infrastructure/guards/public-apply-throttler.guard';
@@ -28,6 +31,7 @@ export class PublicJobOpeningController {
     private readonly jobOpeningService: JobOpeningService,
     private readonly uploadService: UploadService,
     private readonly selectionProcessService: SelectionProcessService,
+    private readonly candidatesService: CandidatesService,
   ) {}
 
   @Get()
@@ -58,7 +62,14 @@ export class PublicJobOpeningController {
     @Param('code') code: string,
     @UploadedFile() file: Express.Multer.File,
     @Headers(ACCESS_CODE_HEADER) accessCode?: string,
+    @Body('consent') consent?: string,
   ) {
+    if (consent !== 'true') {
+      throw new BadRequestException(
+        'É necessário aceitar o tratamento dos seus dados para se candidatar',
+      );
+    }
+
     const jobOpening = await this.jobOpeningService.getOpenJobOpeningForApply(
       code,
       accessCode,
@@ -85,6 +96,13 @@ export class PublicJobOpeningController {
       result.resume,
     );
 
-    return result;
+    const deletionToken = result.resume.candidateId
+      ? await this.candidatesService.recordPublicConsent(
+          result.resume.candidateId,
+        )
+      : null;
+
+    // Não devolve o currículo nem o texto extraído em uma rota pública.
+    return { message: 'Candidatura enviada com sucesso', deletionToken };
   }
 }

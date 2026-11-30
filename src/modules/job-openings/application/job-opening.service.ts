@@ -213,9 +213,10 @@ export class JobOpeningService {
 
     await this.assertAccessCode(code, jobOpening, accessCode);
 
-    const { company, accessCodeHash: _accessCodeHash, ...rest } = jobOpening;
+    const { company, ...rest } = jobOpening;
 
-    return { ...rest, companyName: company.name };
+    // O hash do código nunca sai na resposta pública.
+    return { ...rest, accessCodeHash: undefined, companyName: company.name };
   }
 
   /**
@@ -240,10 +241,7 @@ export class JobOpeningService {
 
     this.assertNotRateLimited(publicCode);
 
-    const isValid = await bcrypt.compare(
-      accessCode,
-      jobOpening.accessCodeHash,
-    );
+    const isValid = await bcrypt.compare(accessCode, jobOpening.accessCodeHash);
 
     if (!isValid) {
       this.registerFailedAccessAttempt(publicCode);
@@ -366,8 +364,12 @@ export class JobOpeningService {
         entityType: 'JOB_OPENING',
         entityId: jobOpening.id,
         action: accessCodeAction,
-        oldValue: hadAccessCode ? 'com código de acesso' : 'sem código de acesso',
-        newValue: hasAccessCode ? 'com código de acesso' : 'sem código de acesso',
+        oldValue: hadAccessCode
+          ? 'com código de acesso'
+          : 'sem código de acesso',
+        newValue: hasAccessCode
+          ? 'com código de acesso'
+          : 'sem código de acesso',
         performedByUserId: user.userId,
         performedByName: user.email,
       });

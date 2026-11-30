@@ -13,6 +13,7 @@ import { PlanLimitsService } from '../../plans/application/plan-limits.service';
 import { ExtractorService } from '../infrastructure/extractor/extractor.service';
 import { OpenaiService } from '../infrastructure/openai/openai.service';
 import { BulkJobStore } from '../infrastructure/bulk/bulk-job.store';
+import { CandidatesService } from '../../candidates/application/candidates.service';
 import type { AuthenticatedUser } from '../../../common/types/authenticated-user';
 import type { UploadActor } from '../domain/upload-actor';
 import type {
@@ -43,6 +44,7 @@ export class UploadService {
     private readonly openaiService: OpenaiService,
     private readonly planLimitsService: PlanLimitsService,
     private readonly bulkJobStore: BulkJobStore,
+    private readonly candidatesService: CandidatesService,
   ) {}
 
   async upload(
@@ -79,10 +81,16 @@ export class UploadService {
 
     const processingMs = Date.now() - start;
 
+    const candidateId = await this.candidatesService.findOrCreateForResume(
+      actor.companyId,
+      aiResult,
+    );
+
     const savedResume = await this.prisma.resume.create({
       data: {
         fileName: file.originalname,
         source: actor.source ?? 'IMPORT',
+        candidateId,
         companyId: actor.companyId,
         createdById: actor.userId ?? null,
 

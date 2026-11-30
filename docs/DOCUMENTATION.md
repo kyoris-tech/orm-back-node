@@ -500,11 +500,17 @@ PostgreSQL via Prisma. Schema em `prisma/schema.prisma`.
 | `Company` | empresa cliente; tem `apiKey` única e um `Plan` |
 | `User` | pessoa; pertence a uma `Company` e tem um `Role` |
 | `Role` | `admin`, `mod`, `recruiter` |
-| `Resume` | currículo importado; `dataJson` guarda a extração da IA |
+| `Candidate` | a pessoa (por empresa e e-mail em minúsculas). Um candidato tem vários currículos; guarda o consentimento LGPD e o hash do token de exclusão |
+| `Resume` | currículo (uma versão de um candidato, via `candidateId`); `dataJson` guarda a extração da IA |
 | `JobOpening` | vaga; tem `publicCode` único para o link público |
 | `SelectionProcess` | processo seletivo; pode estar ligado a uma vaga |
-| `SelectionProcessCandidate` | tabela de ligação processo ↔ currículo, com `matchScore` |
-| `AuditLog` | trilha de auditoria |
+| `SelectionProcessCandidate` | ligação processo ↔ currículo, com `matchScore`, etapa, anotações, etiquetas e entrevista |
+| `SelectionProcessCandidateEvent` | linha do tempo: `ADDED` e `STAGE_CHANGED`, com data e quem fez |
+| `AuditLog` | trilha de auditoria (`performedByUserId` é nulo quando quem agiu não é usuário, como o candidato pedindo exclusão) |
+
+**Candidato, consentimento e exclusão (LGPD).** O upload acha ou cria o `Candidate` pelo e-mail; sem e-mail, cada currículo vira um candidato. A candidatura pública exige `consent=true` e grava `consentGivenAt`, `consentVersion` (`CONSENT_VERSION`, mude junto com o texto do front) e devolve **uma única vez** o token de exclusão; só o hash SHA-256 fica no banco. `POST /public/candidates/erase` com o token anonimiza currículos, anotações, etiquetas e contato, mantém o registro do processo (para não distorcer os números) e grava `ERASE_DATA` na auditoria sem dado pessoal. O hard delete de currículo (admin) ainda grava o registro inteiro em `AuditLog.oldValue`: isso preserva dado pessoal no log e merece revisão.
+
+**Pós-contratação.** `SelectionProcess.stayed30Days/60/90` (nulo = não informado), editáveis só em processo concluído com contratado (`PATCH /selection-processes/:id/hire-outcome`). O relatório conta apenas as respondidas.
 
 ### Enums
 

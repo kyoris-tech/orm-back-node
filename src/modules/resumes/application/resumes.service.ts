@@ -8,6 +8,7 @@ import {
 import type { AuthenticatedUser } from '../../../common/types/authenticated-user';
 import { CreateResumeDto } from '../presentation/dto/create-resume.dto';
 import { prepareText, termMatches } from '../../matching/matching';
+import { CandidatesService } from '../../candidates/application/candidates.service';
 import { SearchResumeDto } from '../presentation/dto/search-resume.dto';
 import type {
   ResumeData,
@@ -45,12 +46,21 @@ const SCORING_BATCH_SIZE = 500;
 
 @Injectable()
 export class ResumesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly candidatesService: CandidatesService,
+  ) {}
 
   async create(dto: CreateResumeDto, user: AuthenticatedUser) {
+    const candidateId = await this.candidatesService.findOrCreateForResume(
+      user.companyId,
+      { fullName: dto.fullName, email: dto.email },
+    );
+
     return this.prisma.resume.create({
       data: {
         ...dto,
+        candidateId,
         companyId: user.companyId,
         createdById: user.userId,
       },

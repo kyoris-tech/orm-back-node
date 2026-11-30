@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- mocks do Prisma em teste */
 import { BadRequestException } from '@nestjs/common';
 import { SelectionProcessService } from './selection-process.service';
 
@@ -37,11 +38,12 @@ function buildService(overrides: {
       findFirst: jest
         .fn()
         .mockResolvedValue(
-          overrides.entry === undefined
-            ? entry('SCREENING')
-            : overrides.entry,
+          overrides.entry === undefined ? entry('SCREENING') : overrides.entry,
         ),
       update: jest.fn().mockResolvedValue({}),
+    },
+    selectionProcessCandidateEvent: {
+      createMany: jest.fn().mockResolvedValue({}),
     },
   };
 
@@ -131,6 +133,98 @@ describe('SelectionProcessService pipeline', () => {
     });
   });
 
+  describe('histórico de eventos', () => {
+    it('grava a mudança de etapa com origem, destino e quem fez', async () => {
+      const { service, prisma } = buildService({});
+
+      await service.updateCandidate('p1', 'e1', { stage: 'INTERVIEW' }, USER);
+
+      expect(
+        prisma.selectionProcessCandidateEvent.createMany,
+      ).toHaveBeenCalledWith({
+        data: [
+          {
+            entryId: 'e1',
+            selectionProcessId: 'p1',
+            type: 'STAGE_CHANGED',
+            fromStage: 'SCREENING',
+            toStage: 'INTERVIEW',
+            performedByUserId: 'u1',
+            performedByName: 'a@b.c',
+          },
+        ],
+      });
+    });
+
+    it('não grava evento quando a etapa não muda', async () => {
+      const { service, prisma } = buildService({});
+
+      await service.updateCandidate('p1', 'e1', { notes: 'x' }, USER);
+
+      expect(
+        prisma.selectionProcessCandidateEvent.createMany,
+      ).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('pós-contratação', () => {
+    function buildConcluded(extra: Record<string, unknown> = {}) {
+      const built = buildService({
+        process: {
+          status: 'CONCLUDED',
+          selectedResumeId: 'r1',
+          stayed30Days: null,
+          stayed60Days: null,
+          stayed90Days: null,
+          ...extra,
+        },
+      });
+      (
+        built.prisma.selectionProcess as Record<string, jest.Mock>
+      ).findUniqueOrThrow = jest.fn().mockResolvedValue({});
+
+      return built;
+    }
+
+    it('grava permanência e registra na auditoria só o que mudou', async () => {
+      const { service, prisma, audit } = buildConcluded({ stayed30Days: true });
+
+      await service.updateHireOutcome(
+        'p1',
+        { stayed30Days: true, stayed60Days: false },
+        USER,
+      );
+
+      const { data } = prisma.selectionProcess.update.mock.calls[0][0];
+      expect(data).toMatchObject({ stayed60Days: false });
+      expect(data).not.toHaveProperty('stayed30Days');
+      expect(data.hireOutcomeUpdatedAt).toBeInstanceOf(Date);
+      expect(audit.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'UPDATE_HIRE_OUTCOME',
+          newValue: '60 dias: saiu',
+        }),
+      );
+    });
+
+    it('não altera nada quando nada mudou', async () => {
+      const { service, prisma, audit } = buildConcluded({ stayed30Days: true });
+
+      await service.updateHireOutcome('p1', { stayed30Days: true }, USER);
+
+      expect(prisma.selectionProcess.update).not.toHaveBeenCalled();
+      expect(audit.create).not.toHaveBeenCalled();
+    });
+
+    it('recusa processo que não foi concluído com contratado', async () => {
+      const { service } = buildService({ process: { status: 'OPEN' } });
+
+      await expect(
+        service.updateHireOutcome('p1', { stayed30Days: true }, USER),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
   describe('auditoria', () => {
     it('registra a mudança de etapa com o motivo da reprovação', async () => {
       const { service, audit } = buildService({});
@@ -208,11 +302,15 @@ describe('SelectionProcessService pipeline', () => {
     it('mantém as etapas obrigatórias e a ordem padrão', async () => {
       const { service, prisma } = buildService({});
 
-      await service.updateStages('p1', { stages: ['OFFER', 'INTERVIEW'] }, USER);
-
-      expect(prisma.selectionProcess.update.mock.calls[0][0].data.stages).toEqual(
-        ['SCREENING', 'INTERVIEW', 'OFFER', 'HIRED', 'REJECTED'],
+      await service.updateStages(
+        'p1',
+        { stages: ['OFFER', 'INTERVIEW'] },
+        USER,
       );
+
+      expect(
+        prisma.selectionProcess.update.mock.calls[0][0].data.stages,
+      ).toEqual(['SCREENING', 'INTERVIEW', 'OFFER', 'HIRED', 'REJECTED']);
     });
 
     it('não deixa desativar etapa que ainda tem candidatos', async () => {

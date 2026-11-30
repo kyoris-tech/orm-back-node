@@ -23,6 +23,7 @@ import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 import { scoreJobMatch } from '../../matching/matching';
 import { UpdateCandidateDto } from '../presentation/dto/update-candidate.dto';
 import { UpdateStagesDto } from '../presentation/dto/update-stages.dto';
+import { UpdateHireOutcomeDto } from '../presentation/dto/update-hire-outcome.dto';
 import type { CandidateStage } from '@prisma/client';
 
 const STAGE_ORDER: CandidateStage[] = [
@@ -34,6 +35,8 @@ const STAGE_ORDER: CandidateStage[] = [
   'REJECTED',
 ];
 const REQUIRED_STAGES: CandidateStage[] = ['SCREENING', 'HIRED', 'REJECTED'];
+
+type EventInput = Prisma.SelectionProcessCandidateEventCreateManyInput;
 
 const STAGE_LABELS: Record<CandidateStage, string> = {
   SCREENING: 'Triagem',
@@ -138,6 +141,8 @@ export class SelectionProcessService {
       include: summaryInclude,
     });
 
+    await this.recordAdded(process.id, user);
+
     await this.auditLogService.create({
       entityType: 'SELECTION_PROCESS',
       entityId: process.id,
@@ -177,7 +182,13 @@ export class SelectionProcessService {
         candidates: {
           orderBy: { addedAt: 'desc' },
           include: {
-            resume: true,
+            resume: {
+              include: {
+                candidate: {
+                  select: { consentGivenAt: true, consentVersion: true },
+                },
+              },
+            },
           },
         },
         jobOpening: {
@@ -284,7 +295,9 @@ export class SelectionProcessService {
     user: AuthenticatedUser,
   ) {
     const process = await this.findOwnedProcess(id, user.companyId, {
-      include: { candidates: { select: { resumeId: true } } },
+      include: {
+        candidates: { select: { id: true, resumeId: true, stage: true } },
+      },
     });
 
     if (process.status !== 'OPEN') {
@@ -293,11 +306,11 @@ export class SelectionProcessService {
       );
     }
 
-    const isCandidateInProcess = process.candidates.some(
+    const hiredEntry = process.candidates.find(
       (candidate) => candidate.resumeId === dto.resumeId,
     );
 
-    if (!isCandidateInProcess) {
+    if (!hiredEntry) {
       throw new BadRequestException(
         'O candidato selecionado não faz parte deste processo seletivo',
       );
@@ -321,6 +334,20 @@ export class SelectionProcessService {
         },
       }),
     ]);
+
+    if (hiredEntry.stage !== 'HIRED') {
+      await this.recordEvents([
+        {
+          entryId: hiredEntry.id,
+          selectionProcessId: id,
+          type: 'STAGE_CHANGED',
+          fromStage: hiredEntry.stage,
+          toStage: 'HIRED',
+          performedByUserId: user.userId,
+          performedByName: user.email,
+        },
+      ]);
+    }
 
     await this.closeLinkedJobOpeningIfNoOpenProcesses(
       process.jobOpeningId,
@@ -462,6 +489,20 @@ export class SelectionProcessService {
       data,
     });
 
+    if (data.stage && data.stage !== entry.stage) {
+      await this.recordEvents([
+        {
+          entryId: candidateId,
+          selectionProcessId: id,
+          type: 'STAGE_CHANGED',
+          fromStage: entry.stage,
+          toStage: data.stage as CandidateStage,
+          performedByUserId: user.userId,
+          performedByName: user.email,
+        },
+      ]);
+    }
+
     await this.auditCandidateChanges(id, entry, data, user);
 
     return this.findOne(id, user);
@@ -482,14 +523,13 @@ export class SelectionProcessService {
     user: AuthenticatedUser,
   ) {
     const name = entry.resume.fullName ?? 'Candidato';
-    const events: { action: string; oldValue: string; newValue: string }[] =
-      [];
+    const events: { action: string; oldValue: string; newValue: string }[] = [];
 
     if (data.stage && data.stage !== entry.stage) {
       const newStage = data.stage as CandidateStage;
       const reason =
-        newStage === 'REJECTED' && data.rejectionReason
-          ? ` (motivo: ${String(data.rejectionReason)})`
+        newStage === 'REJECTED' && typeof data.rejectionReason === 'string'
+          ? ` (motivo: ${data.rejectionReason})`
           : '';
 
       events.push({
@@ -551,13 +591,22 @@ export class SelectionProcessService {
   }
 
   async candidateHistory(resumeId: string, user: AuthenticatedUser) {
+    const resume = await this.prisma.resume.findFirst({
+      where: { id: resumeId, companyId: user.companyId },
+      select: { candidateId: true },
+    });
+
     const entries = await this.prisma.selectionProcessCandidate.findMany({
       where: {
-        resumeId,
         selectionProcess: { companyId: user.companyId },
+        // A pessoa pode ter mais de um currículo: o histórico segue a pessoa.
+        ...(resume?.candidateId
+          ? { resume: { candidateId: resume.candidateId } }
+          : { resumeId }),
       },
       orderBy: { addedAt: 'desc' },
       select: {
+        resumeId: true,
         stage: true,
         rejectionReason: true,
         addedAt: true,
@@ -583,7 +632,7 @@ export class SelectionProcessService {
         | 'PROCESS_ENDED'
         | 'IN_PROGRESS';
 
-      if (process.selectedResumeId === resumeId) {
+      if (process.selectedResumeId === entry.resumeId) {
         outcome = 'HIRED';
       } else if (entry.stage === 'REJECTED') {
         outcome = 'REJECTED';
@@ -606,6 +655,107 @@ export class SelectionProcessService {
         addedAt: entry.addedAt,
       };
     });
+  }
+
+  private async recordEvents(events: EventInput[]) {
+    if (events.length > 0) {
+      await this.prisma.selectionProcessCandidateEvent.createMany({
+        data: events,
+      });
+    }
+  }
+
+  /** Grava o evento "entrou no processo" para quem ainda não tem nenhum evento. */
+  private async recordAdded(processId: string, user: AuthenticatedUser | null) {
+    const withoutEvents = await this.prisma.selectionProcessCandidate.findMany({
+      where: { selectionProcessId: processId, events: { none: {} } },
+      select: { id: true, stage: true },
+    });
+
+    await this.recordEvents(
+      withoutEvents.map((entry) => ({
+        entryId: entry.id,
+        selectionProcessId: processId,
+        type: 'ADDED' as const,
+        toStage: entry.stage,
+        performedByUserId: user?.userId ?? null,
+        performedByName: user?.email ?? 'candidatura pública',
+      })),
+    );
+  }
+
+  async candidateEvents(
+    id: string,
+    candidateId: string,
+    user: AuthenticatedUser,
+  ) {
+    await this.findOwnedProcess(id, user.companyId);
+
+    return this.prisma.selectionProcessCandidateEvent.findMany({
+      where: { selectionProcessId: id, entryId: candidateId },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        type: true,
+        fromStage: true,
+        toStage: true,
+        performedByName: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  /** Pós-contratação: o contratado ficou 30, 60 e 90 dias? Só em processo concluído. */
+  async updateHireOutcome(
+    id: string,
+    dto: UpdateHireOutcomeDto,
+    user: AuthenticatedUser,
+  ) {
+    const process = await this.findOwnedProcess(id, user.companyId);
+
+    if (process.status !== 'CONCLUDED' || !process.selectedResumeId) {
+      throw new BadRequestException(
+        'O acompanhamento pós-contratação só vale para processos concluídos com um contratado',
+      );
+    }
+
+    const data: Prisma.SelectionProcessUpdateInput = {
+      hireOutcomeUpdatedAt: new Date(),
+    };
+    const changes: string[] = [];
+    const milestones = [
+      ['stayed30Days', 30],
+      ['stayed60Days', 60],
+      ['stayed90Days', 90],
+    ] as const;
+
+    for (const [field, days] of milestones) {
+      const value = dto[field];
+
+      if (value !== undefined && value !== process[field]) {
+        data[field] = value;
+        changes.push(
+          `${days} dias: ${value === null ? 'não informado' : value ? 'ficou' : 'saiu'}`,
+        );
+      }
+    }
+
+    if (changes.length === 0) {
+      return this.getSummary(id);
+    }
+
+    await this.prisma.selectionProcess.update({ where: { id }, data });
+
+    await this.auditLogService.create({
+      entityType: 'SELECTION_PROCESS',
+      entityId: id,
+      action: 'UPDATE_HIRE_OUTCOME',
+      newValue: changes.join('; '),
+      performedByUserId: user.userId,
+      performedByName: user.email,
+    });
+
+    return this.getSummary(id);
   }
 
   async linkJobOpening(
@@ -687,6 +837,8 @@ export class SelectionProcessService {
             : null,
         })),
       });
+
+      await this.recordAdded(id, user);
     }
 
     return this.findOne(id, user);
@@ -765,6 +917,8 @@ export class SelectionProcessService {
       },
       update: {},
     });
+
+    await this.recordAdded(process.id, null);
 
     return process;
   }

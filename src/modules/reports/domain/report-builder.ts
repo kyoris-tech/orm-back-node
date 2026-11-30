@@ -19,6 +19,9 @@ export interface ReportProcess {
   createdAt: Date;
   concludedAt: Date | null;
   selectedResumeId: string | null;
+  stayed30Days?: boolean | null;
+  stayed60Days?: boolean | null;
+  stayed90Days?: boolean | null;
   createdBy: { id: string; name: string } | null;
   jobOpening: { id: string; title: string } | null;
   candidates: {
@@ -52,6 +55,13 @@ export interface SourceRow {
   count: number;
 }
 
+export interface RetentionRow {
+  days: 30 | 60 | 90;
+  /** Contratações com resposta (ficou ou saiu). */
+  answered: number;
+  stayed: number;
+}
+
 export interface RecruitmentReport {
   funnel: FunnelRow[];
   byRecruiter: RecruiterRow[];
@@ -61,6 +71,7 @@ export interface RecruitmentReport {
     avgTimeToHireDays: number | null;
     aiCostBrl: number;
     costPerHireBrl: number | null;
+    retention: RetentionRow[];
   };
 }
 
@@ -109,6 +120,27 @@ function sumCost(processes: ReportProcess[]): number {
 
 function costPerHire(cost: number, hires: number): number | null {
   return hires === 0 ? null : round(cost / hires, 2);
+}
+
+export function buildRetention(processes: ReportProcess[]): RetentionRow[] {
+  const hires = processes.filter(isHire);
+  const milestones = [
+    [30, 'stayed30Days'],
+    [60, 'stayed60Days'],
+    [90, 'stayed90Days'],
+  ] as const;
+
+  return milestones.map(([days, field]) => {
+    const answers = hires
+      .map((process) => process[field])
+      .filter((value): value is boolean => typeof value === 'boolean');
+
+    return {
+      days,
+      answered: answers.length,
+      stayed: answers.filter(Boolean).length,
+    };
+  });
 }
 
 export function countSources(
@@ -211,6 +243,7 @@ export function buildRecruitmentReport(
       ),
       aiCostBrl,
       costPerHireBrl: costPerHire(aiCostBrl, hires),
+      retention: buildRetention(processes),
     },
   };
 }

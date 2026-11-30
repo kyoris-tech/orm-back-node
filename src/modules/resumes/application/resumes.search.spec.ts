@@ -36,7 +36,11 @@ function build(rows: ReturnType<typeof resume>[]) {
     ),
   };
 
-  return { service: new ResumesService(prisma as never), prisma, findMany };
+  return {
+    service: new ResumesService(prisma as never, {} as never),
+    prisma,
+    findMany,
+  };
 }
 
 describe('ResumesService.findAllWithCompatibility', () => {
