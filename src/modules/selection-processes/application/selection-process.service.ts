@@ -21,6 +21,36 @@ import {
 } from '../../../common/pagination/pagination';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 import { scoreJobMatch } from '../../matching/matching';
+import { UpdateCandidateDto } from '../presentation/dto/update-candidate.dto';
+import { UpdateStagesDto } from '../presentation/dto/update-stages.dto';
+import type { CandidateStage } from '@prisma/client';
+
+const STAGE_ORDER: CandidateStage[] = [
+  'SCREENING',
+  'INTERVIEW',
+  'TEST',
+  'OFFER',
+  'HIRED',
+  'REJECTED',
+];
+const REQUIRED_STAGES: CandidateStage[] = ['SCREENING', 'HIRED', 'REJECTED'];
+
+const STAGE_LABELS: Record<CandidateStage, string> = {
+  SCREENING: 'Triagem',
+  INTERVIEW: 'Entrevista',
+  TEST: 'Teste',
+  OFFER: 'Proposta',
+  HIRED: 'Contratado',
+  REJECTED: 'Reprovado',
+};
+
+function formatAuditDateTime(value: Date): string {
+  return value.toLocaleString('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    dateStyle: 'short',
+    timeStyle: 'short',
+  });
+}
 
 type OwnedProcessArgs = Pick<
   Prisma.SelectionProcessDefaultArgs,
@@ -273,14 +303,24 @@ export class SelectionProcessService {
       );
     }
 
-    await this.prisma.selectionProcess.update({
-      where: { id },
-      data: {
-        status: 'CONCLUDED',
-        selectedResumeId: dto.resumeId,
-        concludedAt: new Date(),
-      },
-    });
+    await this.prisma.$transaction([
+      this.prisma.selectionProcess.update({
+        where: { id },
+        data: {
+          status: 'CONCLUDED',
+          selectedResumeId: dto.resumeId,
+          concludedAt: new Date(),
+        },
+      }),
+      this.prisma.selectionProcessCandidate.updateMany({
+        where: { selectionProcessId: id, resumeId: dto.resumeId },
+        data: {
+          stage: 'HIRED',
+          stageChangedAt: new Date(),
+          rejectionReason: null,
+        },
+      }),
+    ]);
 
     await this.closeLinkedJobOpeningIfNoOpenProcesses(
       process.jobOpeningId,
@@ -298,6 +338,274 @@ export class SelectionProcessService {
     });
 
     return this.getSummary(id);
+  }
+
+  async updateStages(
+    id: string,
+    dto: UpdateStagesDto,
+    user: AuthenticatedUser,
+  ) {
+    const process = await this.findOwnedProcess(id, user.companyId, {
+      include: { candidates: { select: { stage: true } } },
+    });
+
+    if (process.status !== 'OPEN') {
+      throw new BadRequestException(
+        'Este processo seletivo não está mais em andamento',
+      );
+    }
+
+    const wanted = new Set<CandidateStage>([...dto.stages, ...REQUIRED_STAGES]);
+    const stages = STAGE_ORDER.filter((stage) => wanted.has(stage));
+
+    const blocked = process.candidates.some(
+      (candidate) => !stages.includes(candidate.stage),
+    );
+
+    if (blocked) {
+      throw new BadRequestException(
+        'Há candidatos em etapas que você está removendo. Mova-os antes de desativar a etapa.',
+      );
+    }
+
+    await this.prisma.selectionProcess.update({
+      where: { id },
+      data: { stages },
+    });
+
+    if (stages.join() !== process.stages.join()) {
+      await this.auditLogService.create({
+        entityType: 'SELECTION_PROCESS',
+        entityId: id,
+        action: 'UPDATE_STAGES',
+        oldValue: process.stages.map((stage) => STAGE_LABELS[stage]).join(', '),
+        newValue: stages.map((stage) => STAGE_LABELS[stage]).join(', '),
+        performedByUserId: user.userId,
+        performedByName: user.email,
+      });
+    }
+
+    return this.findOne(id, user);
+  }
+
+  async updateCandidate(
+    id: string,
+    candidateId: string,
+    dto: UpdateCandidateDto,
+    user: AuthenticatedUser,
+  ) {
+    const process = await this.findOwnedProcess(id, user.companyId);
+
+    if (process.status !== 'OPEN') {
+      throw new BadRequestException(
+        'Este processo seletivo não está mais em andamento',
+      );
+    }
+
+    const entry = await this.prisma.selectionProcessCandidate.findFirst({
+      where: { id: candidateId, selectionProcessId: id },
+      include: { resume: { select: { fullName: true } } },
+    });
+
+    if (!entry) {
+      throw new NotFoundException('Candidato não encontrado neste processo');
+    }
+
+    if (dto.stage && !process.stages.includes(dto.stage)) {
+      throw new BadRequestException('Esta etapa não está ativa neste processo');
+    }
+
+    const stage = dto.stage ?? entry.stage;
+    const data: Prisma.SelectionProcessCandidateUpdateInput = {};
+
+    if (dto.stage && dto.stage !== entry.stage) {
+      data.stage = dto.stage;
+      data.stageChangedAt = new Date();
+    }
+
+    if (dto.notes !== undefined) {
+      data.notes = dto.notes?.trim() || null;
+    }
+
+    if (dto.tags !== undefined) {
+      data.tags = [
+        ...new Set(dto.tags.map((tag) => tag.trim()).filter(Boolean)),
+      ];
+    }
+
+    if (stage !== 'REJECTED') {
+      data.rejectionReason = null;
+    } else if (dto.rejectionReason !== undefined) {
+      data.rejectionReason = dto.rejectionReason?.trim() || null;
+    }
+
+    if (dto.interviewAt !== undefined) {
+      if (dto.interviewAt === null) {
+        data.interviewAt = null;
+        data.interviewLocation = null;
+        data.interviewReminderMinutes = null;
+      } else {
+        data.interviewAt = new Date(dto.interviewAt);
+
+        if (dto.interviewLocation !== undefined) {
+          data.interviewLocation = dto.interviewLocation?.trim() || null;
+        }
+
+        if (dto.interviewReminderMinutes !== undefined) {
+          data.interviewReminderMinutes = dto.interviewReminderMinutes;
+        }
+      }
+    }
+
+    await this.prisma.selectionProcessCandidate.update({
+      where: { id: candidateId },
+      data,
+    });
+
+    await this.auditCandidateChanges(id, entry, data, user);
+
+    return this.findOne(id, user);
+  }
+
+  /** Registra só o que mudou de fato. Anotações não têm o texto copiado para o log. */
+  private async auditCandidateChanges(
+    processId: string,
+    entry: {
+      stage: CandidateStage;
+      notes: string | null;
+      tags: string[];
+      rejectionReason: string | null;
+      interviewAt: Date | null;
+      resume: { fullName: string | null };
+    },
+    data: Prisma.SelectionProcessCandidateUpdateInput,
+    user: AuthenticatedUser,
+  ) {
+    const name = entry.resume.fullName ?? 'Candidato';
+    const events: { action: string; oldValue: string; newValue: string }[] =
+      [];
+
+    if (data.stage && data.stage !== entry.stage) {
+      const newStage = data.stage as CandidateStage;
+      const reason =
+        newStage === 'REJECTED' && data.rejectionReason
+          ? ` (motivo: ${String(data.rejectionReason)})`
+          : '';
+
+      events.push({
+        action: 'MOVE_CANDIDATE',
+        oldValue: `${name}: ${STAGE_LABELS[entry.stage]}`,
+        newValue: `${name}: ${STAGE_LABELS[newStage]}${reason}`,
+      });
+    } else if (
+      typeof data.rejectionReason === 'string' &&
+      data.rejectionReason !== entry.rejectionReason
+    ) {
+      events.push({
+        action: 'CHANGE_REJECTION_REASON',
+        oldValue: `${name}: ${entry.rejectionReason ?? 'sem motivo'}`,
+        newValue: `${name}: ${data.rejectionReason}`,
+      });
+    }
+
+    if (data.notes !== undefined && data.notes !== entry.notes) {
+      events.push({
+        action: 'UPDATE_CANDIDATE_NOTES',
+        oldValue: `${name}: ${entry.notes ? 'com anotações' : 'sem anotações'}`,
+        newValue: `${name}: ${data.notes ? 'anotações alteradas' : 'anotações removidas'}`,
+      });
+    }
+
+    if (
+      Array.isArray(data.tags) &&
+      data.tags.join('|') !== entry.tags.join('|')
+    ) {
+      events.push({
+        action: 'UPDATE_CANDIDATE_TAGS',
+        oldValue: `${name}: ${entry.tags.join(', ') || 'sem etiquetas'}`,
+        newValue: `${name}: ${data.tags.join(', ') || 'sem etiquetas'}`,
+      });
+    }
+
+    if (data.interviewAt !== undefined) {
+      const newDate = data.interviewAt as Date | null;
+
+      if (newDate?.getTime() !== entry.interviewAt?.getTime()) {
+        events.push({
+          action: 'SCHEDULE_INTERVIEW',
+          oldValue: `${name}: ${entry.interviewAt ? formatAuditDateTime(entry.interviewAt) : 'sem entrevista'}`,
+          newValue: `${name}: ${newDate ? formatAuditDateTime(newDate) : 'entrevista removida'}`,
+        });
+      }
+    }
+
+    for (const event of events) {
+      await this.auditLogService.create({
+        entityType: 'SELECTION_PROCESS',
+        entityId: processId,
+        ...event,
+        performedByUserId: user.userId,
+        performedByName: user.email,
+      });
+    }
+  }
+
+  async candidateHistory(resumeId: string, user: AuthenticatedUser) {
+    const entries = await this.prisma.selectionProcessCandidate.findMany({
+      where: {
+        resumeId,
+        selectionProcess: { companyId: user.companyId },
+      },
+      orderBy: { addedAt: 'desc' },
+      select: {
+        stage: true,
+        rejectionReason: true,
+        addedAt: true,
+        selectionProcess: {
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            selectedResumeId: true,
+            jobOpening: { select: { title: true } },
+          },
+        },
+      },
+    });
+
+    return entries.map((entry) => {
+      const process = entry.selectionProcess;
+
+      let outcome:
+        | 'HIRED'
+        | 'REJECTED'
+        | 'NOT_SELECTED'
+        | 'PROCESS_ENDED'
+        | 'IN_PROGRESS';
+
+      if (process.selectedResumeId === resumeId) {
+        outcome = 'HIRED';
+      } else if (entry.stage === 'REJECTED') {
+        outcome = 'REJECTED';
+      } else if (process.status === 'OPEN') {
+        outcome = 'IN_PROGRESS';
+      } else if (process.status === 'CONCLUDED') {
+        outcome = 'NOT_SELECTED';
+      } else {
+        outcome = 'PROCESS_ENDED';
+      }
+
+      return {
+        processId: process.id,
+        processName: process.name,
+        jobOpeningTitle: process.jobOpening?.title ?? null,
+        processStatus: process.status,
+        stage: entry.stage,
+        rejectionReason: entry.rejectionReason,
+        outcome,
+        addedAt: entry.addedAt,
+      };
+    });
   }
 
   async linkJobOpening(

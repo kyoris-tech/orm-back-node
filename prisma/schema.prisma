@@ -55,10 +55,10 @@ model Company {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  users             User[]
-  resumes           Resume[]
+  users              User[]
+  resumes            Resume[]
   selectionProcesses SelectionProcess[]
-  jobOpenings       JobOpening[]
+  jobOpenings        JobOpening[]
 }
 
 model Resume {
@@ -81,7 +81,7 @@ model Resume {
   deletedAt DateTime?
 
   selectionProcessEntries SelectionProcessCandidate[]
-  selectedInProcesses     SelectionProcess[] @relation("SelectionProcessSelectedCandidate")
+  selectedInProcesses     SelectionProcess[]          @relation("SelectionProcessSelectedCandidate")
 }
 
 model Role {
@@ -117,6 +117,15 @@ model User {
   createdJobOpenings JobOpening[] @relation("JobOpeningCreatedBy")
 }
 
+enum CandidateStage {
+  SCREENING
+  INTERVIEW
+  TEST
+  OFFER
+  HIRED
+  REJECTED
+}
+
 enum SelectionProcessStatus {
   OPEN
   CLOSED
@@ -125,9 +134,9 @@ enum SelectionProcessStatus {
 }
 
 model SelectionProcess {
-  id     String                  @id @default(uuid())
+  id     String                 @id @default(uuid())
   name   String
-  status SelectionProcessStatus  @default(OPEN)
+  status SelectionProcessStatus @default(OPEN)
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id])
@@ -140,6 +149,9 @@ model SelectionProcess {
 
   selectedResumeId String?
   selectedResume   Resume? @relation("SelectionProcessSelectedCandidate", fields: [selectedResumeId], references: [id])
+
+  // Etapas ativas do quadro. SCREENING, HIRED e REJECTED são sempre mantidas.
+  stages CandidateStage[] @default([SCREENING, INTERVIEW, TEST, OFFER, HIRED, REJECTED])
 
   closedAt    DateTime?
   cancelledAt DateTime?
@@ -217,6 +229,16 @@ model SelectionProcessCandidate {
   resume   Resume @relation(fields: [resumeId], references: [id])
 
   matchScore Int?
+
+  stage           CandidateStage @default(SCREENING)
+  stageChangedAt  DateTime       @default(now())
+  notes           String?
+  tags            String[]
+  rejectionReason String?
+
+  interviewAt              DateTime?
+  interviewLocation        String?
+  interviewReminderMinutes Int?
 
   addedAt DateTime @default(now())
 

@@ -18,6 +18,8 @@ import { LinkJobOpeningDto } from './dto/link-job-opening.dto';
 import { AddCandidatesDto } from './dto/add-candidates.dto';
 import { ConcludeSelectionProcessDto } from './dto/conclude-selection-process.dto';
 import { LinkCandidateToJobOpeningDto } from './dto/link-candidate-to-job-opening.dto';
+import { UpdateCandidateDto } from './dto/update-candidate.dto';
+import { UpdateStagesDto } from './dto/update-stages.dto';
 
 @Controller('selection-processes')
 @UseGuards(JwtAuthGuard)
@@ -51,6 +53,17 @@ export class SelectionProcessController {
     @Query() query: PaginationQueryDto,
   ) {
     return this.selectionProcessService.findAll(currentUser, query);
+  }
+
+  @Get('candidate-history/:resumeId')
+  async candidateHistory(
+    @Param('resumeId') resumeId: string,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.selectionProcessService.candidateHistory(
+      resumeId,
+      currentUser,
+    );
   }
 
   @Get(':id')
@@ -93,6 +106,30 @@ export class SelectionProcessController {
     @CurrentUser() currentUser: AuthenticatedUser,
   ) {
     return this.selectionProcessService.linkJobOpening(id, dto, currentUser);
+  }
+
+  @Patch(':id/stages')
+  async updateStages(
+    @Param('id') id: string,
+    @Body() dto: UpdateStagesDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.selectionProcessService.updateStages(id, dto, currentUser);
+  }
+
+  @Patch(':id/candidates/:candidateId')
+  async updateCandidate(
+    @Param('id') id: string,
+    @Param('candidateId') candidateId: string,
+    @Body() dto: UpdateCandidateDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    return this.selectionProcessService.updateCandidate(
+      id,
+      candidateId,
+      dto,
+      currentUser,
+    );
   }
 
   @Post(':id/candidates')

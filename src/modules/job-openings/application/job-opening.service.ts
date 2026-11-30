@@ -95,6 +95,18 @@ export class JobOpeningService {
 
     const jobOpening = await this.createWithUniquePublicCode(dto, user);
 
+    if (jobOpening.accessCodeHash) {
+      await this.auditLogService.create({
+        entityType: 'JOB_OPENING',
+        entityId: jobOpening.id,
+        action: 'ACCESS_CODE_SET',
+        oldValue: 'sem código de acesso',
+        newValue: 'com código de acesso',
+        performedByUserId: user.userId,
+        performedByName: user.email,
+      });
+    }
+
     await this.auditLogService.create({
       entityType: 'JOB_OPENING',
       entityId: jobOpening.id,
@@ -245,6 +257,19 @@ export class JobOpeningService {
     this.failedAccessAttempts.delete(publicCode);
   }
 
+  /** Nunca registra o valor do código, só que ele foi definido, trocado ou removido. */
+  private describeAccessCodeChange(
+    had: boolean,
+    has: boolean,
+    replaced: boolean,
+  ): string | null {
+    if (!had && has) return 'ACCESS_CODE_SET';
+    if (had && !has) return 'ACCESS_CODE_REMOVE';
+    if (had && has && replaced) return 'ACCESS_CODE_CHANGE';
+
+    return null;
+  }
+
   private assertNotRateLimited(publicCode: string) {
     const entry = this.failedAccessAttempts.get(publicCode);
 
@@ -327,6 +352,26 @@ export class JobOpeningService {
       performedByUserId: user.userId,
       performedByName: user.email,
     });
+
+    const hadAccessCode = Boolean(jobOpening.accessCodeHash);
+    const hasAccessCode = Boolean(updated.accessCodeHash);
+    const accessCodeAction = this.describeAccessCodeChange(
+      hadAccessCode,
+      hasAccessCode,
+      typeof dto.accessCode === 'string',
+    );
+
+    if (accessCodeAction) {
+      await this.auditLogService.create({
+        entityType: 'JOB_OPENING',
+        entityId: jobOpening.id,
+        action: accessCodeAction,
+        oldValue: hadAccessCode ? 'com código de acesso' : 'sem código de acesso',
+        newValue: hasAccessCode ? 'com código de acesso' : 'sem código de acesso',
+        performedByUserId: user.userId,
+        performedByName: user.email,
+      });
+    }
 
     if (updated.visibility !== jobOpening.visibility) {
       await this.auditLogService.create({
