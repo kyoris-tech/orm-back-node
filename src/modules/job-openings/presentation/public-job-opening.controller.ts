@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Headers,
   Param,
   Post,
   UploadedFile,
@@ -17,6 +18,7 @@ import { PublicApplyThrottlerGuard } from '../infrastructure/guards/public-apply
 const APPLY_RATE_LIMIT = 30;
 const APPLY_RATE_TTL_MS = 30 * 60 * 1000;
 const MAX_UPLOAD_SIZE_BYTES = 25 * 1024 * 1024;
+const ACCESS_CODE_HEADER = 'x-access-code';
 
 @Controller('public/job-openings')
 export class PublicJobOpeningController {
@@ -32,8 +34,11 @@ export class PublicJobOpeningController {
   }
 
   @Get(':code')
-  async findByCode(@Param('code') code: string) {
-    return this.jobOpeningService.findPublicByCode(code);
+  async findByCode(
+    @Param('code') code: string,
+    @Headers(ACCESS_CODE_HEADER) accessCode?: string,
+  ) {
+    return this.jobOpeningService.findPublicByCode(code, accessCode);
   }
 
   @Post(':code/apply')
@@ -45,9 +50,12 @@ export class PublicJobOpeningController {
   async apply(
     @Param('code') code: string,
     @UploadedFile() file: Express.Multer.File,
+    @Headers(ACCESS_CODE_HEADER) accessCode?: string,
   ) {
-    const jobOpening =
-      await this.jobOpeningService.getOpenJobOpeningForApply(code);
+    const jobOpening = await this.jobOpeningService.getOpenJobOpeningForApply(
+      code,
+      accessCode,
+    );
     const result = await this.uploadService.upload(
       file,
       { companyId: jobOpening.companyId },

@@ -188,6 +188,9 @@ model JobOpening {
 
   visibility JobOpeningVisibility @default(PUBLIC)
 
+  // bcrypt hash of the optional access code of a PRIVATE job opening
+  accessCodeHash String?
+
   publicCode String @unique
 
   companyId String
