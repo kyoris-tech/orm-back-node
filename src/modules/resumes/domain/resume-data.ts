@@ -15,6 +15,7 @@ export interface ResumeEducation {
 export interface ResumeLocation {
   city?: string;
   state?: string;
+  neighborhood?: string;
 }
 
 export interface ResumeData {
@@ -30,6 +31,12 @@ export interface ResumeData {
   language?: string[];
   courses?: string[];
   location?: ResumeLocation;
+  /** Categorias da CNH informadas no currículo (ex.: ["B", "D"]). */
+  driverLicense?: string[];
+  /** Disponibilidade declarada (ex.: "Imediata", "Turno noturno"). */
+  availability?: string;
+  /** Pretensão salarial mensal em reais, quando informada. */
+  salaryExpectation?: number;
   confidence?: number;
 }
 
@@ -40,4 +47,6 @@ export interface ResumeSearchableFields {
   city: string;
   degree: string;
   languages: string;
+  neighborhood: string;
+  availability: string;
 }

@@ -22,7 +22,10 @@ REGRAS
 CAMPOS
 - fullName: nome da pessoa candidata, como escrito.
 - email / phones: contatos. phones é array, um por item, com o formato original.
-- location: cidade, estado (sigla quando houver) e CEP.
+- location: cidade, bairro, estado (sigla quando houver) e CEP.
+- driverLicense: array com as categorias da CNH ("A", "B", "AB", "C", "D", "E"), uma por item. Vazio se não houver.
+- availability: disponibilidade declarada (horário, turno, "imediata", viagens), como escrito.
+- salaryExpectation: pretensão salarial mensal em reais, só o número (ex.: 3500). 0 se não informada.
 - role: cargo ATUAL ou o mais recente. Se não houver experiência, use o objetivo profissional declarado.
 - summary: resumo/objetivo em texto corrido, se existir.
 - qualifications: qualificações em texto corrido quando não houver divisão clara em tópicos.
@@ -41,7 +44,7 @@ CAMPOS
   Este número precisa refletir a leitura real — não repita um valor fixo.
 
 FORMATO (retorne exatamente estas chaves)
-{"fullName":"","email":"","phones":[],"location":{"city":"","state":"","cep":""},"summary":"","qualifications":"","skills":[],"education":[],"courses":[],"experience":[],"language":[],"role":"","confidence":0}`;
+{"fullName":"","email":"","phones":[],"location":{"city":"","neighborhood":"","state":"","cep":""},"driverLicense":[],"availability":"","salaryExpectation":0,"summary":"","qualifications":"","skills":[],"education":[],"courses":[],"experience":[],"language":[],"role":"","confidence":0}`;
 
 function readPositiveNumber(
   value: string | undefined,

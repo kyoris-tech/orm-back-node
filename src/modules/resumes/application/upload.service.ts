@@ -1,3 +1,4 @@
+import { normalizeResumeData } from '../domain/resume-normalizer';
 import {
   BadRequestException,
   ForbiddenException,
@@ -72,8 +73,9 @@ export class UploadService {
 
     await hooks.beforeAnalysis?.(extractedText);
 
-    const { data: aiResult, costBrl } =
+    const { data: rawAiResult, costBrl } =
       await this.openaiService.analyseResume(extractedText);
+    const aiResult = normalizeResumeData(rawAiResult);
 
     await hooks.afterAnalysis?.(aiResult.email);
 

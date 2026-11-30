@@ -20,6 +20,7 @@ import {
   parsePagination,
 } from '../../../common/pagination/pagination';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
+import { scoreJobMatch } from '../../matching/matching';
 
 type OwnedProcessArgs = Pick<
   Prisma.SelectionProcessDefaultArgs,
@@ -149,12 +150,38 @@ export class SelectionProcessService {
             resume: true,
           },
         },
-        jobOpening: { select: jobOpeningSelect },
+        jobOpening: {
+          select: {
+            ...jobOpeningSelect,
+            requirements: true,
+            differentials: true,
+          },
+        },
         selectedResume: { select: selectedResumeSelect },
       },
     });
 
-    return process;
+    const { jobOpening } = process;
+
+    if (!jobOpening) {
+      return process;
+    }
+
+    return {
+      ...process,
+      candidates: process.candidates.map((candidate) => {
+        const { score, details } = scoreJobMatch(
+          this.buildResumeSearchableText(candidate.resume),
+          jobOpening,
+        );
+
+        return {
+          ...candidate,
+          matchScore: score,
+          matchDetails: details,
+        };
+      }),
+    };
   }
 
   async cancel(id: string, user: AuthenticatedUser) {
@@ -543,11 +570,6 @@ export class SelectionProcessService {
     return jobOpening;
   }
 
-  private tokenize(text?: string): string[] {
-    if (!text) return [];
-    return text.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  }
-
   private buildResumeSearchableText(resume: {
     dataJson: Prisma.JsonValue;
   }): string {
@@ -574,28 +596,7 @@ export class SelectionProcessService {
     resume: { dataJson: Prisma.JsonValue },
     jobOpening: { requirements: string[]; differentials: string[] },
   ): number | null {
-    const criteria = [...jobOpening.requirements, ...jobOpening.differentials];
-
-    if (criteria.length === 0) {
-      return null;
-    }
-
-    const searchableText = this.buildResumeSearchableText(resume);
-
-    const matchedCriteria = criteria.filter((criterion) => {
-      const tokens = this.tokenize(criterion);
-
-      if (tokens.length === 0) {
-        return false;
-      }
-
-      const hits = tokens.filter((token) =>
-        searchableText.includes(token),
-      ).length;
-
-      return hits / tokens.length >= 0.5;
-    }).length;
-
-    return Math.round((matchedCriteria / criteria.length) * 100);
+    return scoreJobMatch(this.buildResumeSearchableText(resume), jobOpening)
+      .score;
   }
 }

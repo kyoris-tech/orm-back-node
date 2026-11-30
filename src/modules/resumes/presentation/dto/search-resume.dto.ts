@@ -21,5 +21,19 @@ export class SearchResumeDto extends PaginationQueryDto {
   languages?: string;
 
   @IsOptional()
+  neighborhood?: string;
+
+  /** Pretensão salarial máxima, em reais. */
+  @IsOptional()
+  salaryMax?: string;
+
+  @IsOptional()
+  availability?: string;
+
+  /** Categorias de CNH exigidas, separadas por vírgula (ex.: "B" ou "A,D"). */
+  @IsOptional()
+  cnh?: string;
+
+  @IsOptional()
   confidenceMin?: string;
 }

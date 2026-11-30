@@ -7,6 +7,7 @@ import {
 } from '../../../common/pagination/pagination';
 import type { AuthenticatedUser } from '../../../common/types/authenticated-user';
 import { CreateResumeDto } from '../presentation/dto/create-resume.dto';
+import { prepareText, termMatches } from '../../matching/matching';
 import { SearchResumeDto } from '../presentation/dto/search-resume.dto';
 import type {
   ResumeData,
@@ -245,14 +246,9 @@ export class ResumesService {
     }
 
     return value
-      .toLowerCase()
       .split(',')
       .map((term) => term.trim())
       .filter(Boolean);
-  }
-
-  private countMatchingTerms(terms: string[], haystack: string): number {
-    return terms.filter((term) => haystack.includes(term)).length;
   }
 
   private buildSearchableFields(
@@ -262,41 +258,83 @@ export class ResumesService {
     const experience: ResumeExperience[] = data.experience ?? [];
 
     return {
-      query:
-        `${resume.fullName ?? ''} ${resume.email ?? ''} ${JSON.stringify(data)}`.toLowerCase(),
-      skills: (data.skills ?? []).join(' ').toLowerCase(),
-      title: [data.role ?? '', ...experience.map((item) => item.role ?? '')]
-        .join(' ')
-        .toLowerCase(),
-      city: `${data.location?.city ?? ''} ${data.location?.state ?? ''}`.toLowerCase(),
-      degree: JSON.stringify(data.education ?? []).toLowerCase(),
-      languages: JSON.stringify(data.language ?? []).toLowerCase(),
+      query: `${resume.fullName ?? ''} ${resume.email ?? ''} ${JSON.stringify(data)}`,
+      skills: (data.skills ?? []).join(' '),
+      title: [data.role ?? '', ...experience.map((item) => item.role ?? '')].join(
+        ' ',
+      ),
+      city: `${data.location?.city ?? ''} ${data.location?.state ?? ''}`,
+      degree: JSON.stringify(data.education ?? []),
+      languages: JSON.stringify(data.language ?? []),
+      neighborhood: data.location?.neighborhood ?? '',
+      availability: data.availability ?? '',
     };
+  }
+
+  /** CNH: todas as letras pedidas precisam estar nas categorias do candidato ("AB" cobre A e B). */
+  private hasDriverLicense(data: ResumeData, requested: string): boolean {
+    const wanted = requested.toUpperCase().replace(/[^A-E]/g, '');
+    const owned = new Set((data.driverLicense ?? []).join('').toUpperCase());
+
+    return wanted.length > 0 && [...wanted].every((letter) => owned.has(letter));
   }
 
   private calculateMatchScore(
     resume: ResumeWithRelations,
     filters: SearchResumeDto,
   ): number {
+    const data = (resume.dataJson ?? {}) as ResumeData;
     const fields = this.buildSearchableFields(resume);
 
-    const filterEntries: [string | undefined, string][] = [
+    const textFilters: [string | undefined, string][] = [
       [filters.query, fields.query],
       [filters.skills, fields.skills],
       [filters.title, fields.title],
       [filters.city, fields.city],
       [filters.degree, fields.degree],
       [filters.languages, fields.languages],
+      [filters.neighborhood, fields.neighborhood],
+      [filters.availability, fields.availability],
     ];
 
     let matchedTerms = 0;
     let requestedTerms = 0;
 
-    for (const [rawValue, haystack] of filterEntries) {
+    for (const [rawValue, field] of textFilters) {
       const terms = this.parseFilterTerms(rawValue);
 
+      if (terms.length === 0) {
+        continue;
+      }
+
+      const text = prepareText(field);
+
       requestedTerms += terms.length;
-      matchedTerms += this.countMatchingTerms(terms, haystack);
+      matchedTerms += terms.filter((term) =>
+        termMatches(term, text, { strict: true }),
+      ).length;
+    }
+
+    for (const category of this.parseFilterTerms(filters.cnh)) {
+      requestedTerms += 1;
+
+      if (this.hasDriverLicense(data, category)) {
+        matchedTerms += 1;
+      }
+    }
+
+    const salaryMax = Number(filters.salaryMax);
+
+    if (filters.salaryMax && Number.isFinite(salaryMax)) {
+      requestedTerms += 1;
+
+      if (
+        typeof data.salaryExpectation === 'number' &&
+        data.salaryExpectation > 0 &&
+        data.salaryExpectation <= salaryMax
+      ) {
+        matchedTerms += 1;
+      }
     }
 
     if (requestedTerms === 0) {
